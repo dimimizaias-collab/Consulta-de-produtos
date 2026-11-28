@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Printer, X } from 'lucide-react';
-import JsBarcode from 'jsbarcode';
+import QRCode from 'qrcode';
 
 interface BoxLabelModalProps {
   isOpen: boolean;
@@ -12,64 +12,41 @@ interface BoxLabelModalProps {
   shelfName?: string;
 }
 
+// Cada "quadradinho" do QR com 0,75 mm = 6 pontos exatos numa térmica de 203 dpi.
+const QR_MODULE_MM = 0.75;
+const QR_MARGIN = 4; // zona de silêncio exigida pela norma (4 módulos)
+
+const QR_OPTIONS = {
+  type: 'svg' as const,
+  errorCorrectionLevel: 'M' as const,
+  margin: QR_MARGIN,
+  color: { dark: '#000000', light: '#ffffff' },
+};
+
+function qrSizeMm(text: string): number {
+  const size = QRCode.create(text, { errorCorrectionLevel: 'M' }).modules.size;
+  return (size + QR_MARGIN * 2) * QR_MODULE_MM;
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
 export function BoxLabelModal({ isOpen, onClose, boxCode, shelfName }: BoxLabelModalProps) {
-  const barcodeRef = useRef<SVGSVGElement>(null);
+  const [qrSvg, setQrSvg] = useState('');
 
   useEffect(() => {
-    if (isOpen && barcodeRef.current && boxCode) {
-      try {
-        JsBarcode(barcodeRef.current, boxCode, {
-          format: 'CODE128',
-          width: 2,
-          height: 56,
-          displayValue: false,
-          margin: 10,
-          background: '#ffffff',
-          lineColor: '#000000',
-        });
-      } catch {
-        // ignore invalid barcode chars
-      }
-    }
+    if (!isOpen || !boxCode) { setQrSvg(''); return; }
+    let cancelled = false;
+    QRCode.toString(boxCode, QR_OPTIONS)
+      .then(svg => { if (!cancelled) setQrSvg(svg); })
+      .catch(() => { if (!cancelled) setQrSvg(''); });
+    return () => { cancelled = true; };
   }, [isOpen, boxCode]);
 
-  // Barcode de impressão: preto puro, cada barra com largura em mm múltipla do
-  // ponto da térmica (0,125 mm a 203 dpi) e zona de silêncio — sem isso as
-  // barras saem com larguras desiguais/sem margem e a leitora não decodifica.
-  const buildPrintBarcode = (): string | null => {
-    const MODULE_MM = 0.375; // 3 pontos a 203 dpi
-    const HEIGHT_MM = 15;
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    try {
-      JsBarcode(svg, boxCode, {
-        format: 'CODE128',
-        width: 1,
-        height: 100,
-        displayValue: false,
-        margin: 0,
-        background: '#ffffff',
-        lineColor: '#000000',
-      });
-    } catch {
-      return null;
-    }
-    const modules = parseFloat(svg.getAttribute('width') || '0');
-    if (!modules) return null;
-    svg.setAttribute('viewBox', `0 0 ${modules} 100`);
-    svg.setAttribute('preserveAspectRatio', 'none');
-    svg.setAttribute('shape-rendering', 'crispEdges');
-    svg.setAttribute('width', `${(modules * MODULE_MM).toFixed(3)}mm`);
-    svg.setAttribute('height', `${HEIGHT_MM}mm`);
-    return svg.outerHTML;
-  };
-
-  const escapeHtml = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
   const handlePrint = () => {
-    const barcode = buildPrintBarcode();
-    if (!barcode) return;
-    const win = window.open('', '_blank', 'width=400,height=300');
+    if (!qrSvg) return;
+    const sizeMm = qrSizeMm(boxCode).toFixed(2);
+    const win = window.open('', '_blank', 'width=400,height=400');
     if (!win) return;
     win.document.write(`
       <html><head><title>Etiqueta ${escapeHtml(boxCode)}</title>
@@ -77,15 +54,15 @@ export function BoxLabelModal({ isOpen, onClose, boxCode, shelfName }: BoxLabelM
         @page { margin: 0; }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #fff; font-family: Arial, Helvetica, sans-serif; color: #000; }
-        .label { text-align: center; padding: 3mm 0; }
-        .code { font-family: 'Courier New', monospace; font-size: 22px; font-weight: 700; letter-spacing: 0.04em; margin-bottom: 2mm; }
-        .bc { display: inline-block; background: #fff; padding: 1mm 4mm; margin-bottom: 2mm; }
-        .bc svg { display: block; }
-        .shelf { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.10em; }
+        .label { display: flex; flex-direction: column; align-items: center; padding: 2mm 0; }
+        .qr { width: ${sizeMm}mm; height: ${sizeMm}mm; }
+        .qr svg { display: block; width: 100%; height: 100%; shape-rendering: crispEdges; }
+        .code { font-family: 'Courier New', monospace; font-size: 18px; font-weight: 700; letter-spacing: 0.04em; margin-top: 1mm; }
+        .shelf { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.10em; margin-top: 0.5mm; }
       </style></head>
       <body><div class="label">
+        <div class="qr">${qrSvg}</div>
         <p class="code">${escapeHtml(boxCode)}</p>
-        <div class="bc">${barcode}</div>
         ${shelfName ? `<p class="shelf">${escapeHtml(shelfName)}</p>` : ''}
       </div></body></html>
     `);
@@ -129,13 +106,16 @@ export function BoxLabelModal({ isOpen, onClose, boxCode, shelfName }: BoxLabelM
 
             {/* Label preview */}
             <div className="p-5">
-              <div
-                id="label-print-area"
-                className="flex flex-col items-center gap-3 border-2 border-dashed border-on-surface/[0.14] rounded-2xl p-6 bg-white dark:bg-[#252520]"
-              >
-                <p className="font-mono text-3xl font-black text-on-surface tracking-wide">{boxCode}</p>
-                <svg ref={barcodeRef} className="w-full max-w-[200px]" />
-                <div className="w-full h-px bg-on-surface/[0.08]" />
+              <div className="flex flex-col items-center gap-2 border-2 border-dashed border-on-surface/[0.14] rounded-2xl p-5 bg-white dark:bg-[#252520]">
+                {qrSvg ? (
+                  <div
+                    className="w-40 h-40 [&>svg]:w-full [&>svg]:h-full rounded-lg overflow-hidden"
+                    dangerouslySetInnerHTML={{ __html: qrSvg }}
+                  />
+                ) : (
+                  <div className="w-40 h-40 rounded-lg bg-on-surface/[0.05]" />
+                )}
+                <p className="font-mono text-2xl font-black text-on-surface tracking-wide">{boxCode}</p>
                 {shelfName && (
                   <p className="text-[11px] font-black text-on-surface/40 uppercase tracking-[0.10em] text-center">{shelfName}</p>
                 )}
@@ -146,7 +126,8 @@ export function BoxLabelModal({ isOpen, onClose, boxCode, shelfName }: BoxLabelM
             <div className="px-5 pb-5">
               <button
                 onClick={handlePrint}
-                className="w-full py-3 rounded-xl text-sm font-black bg-[#1A1A0E] text-[#FFE500] hover:bg-[#2A2A1E] dark:bg-[#FFE500] dark:text-[#1A1A0E] dark:hover:bg-[#F5DB00] transition-colors flex items-center justify-center gap-2 active:scale-[0.97]"
+                disabled={!qrSvg}
+                className="w-full py-3 rounded-xl text-sm font-black bg-[#1A1A0E] text-[#FFE500] hover:bg-[#2A2A1E] dark:bg-[#FFE500] dark:text-[#1A1A0E] dark:hover:bg-[#F5DB00] transition-colors flex items-center justify-center gap-2 active:scale-[0.97] disabled:opacity-40"
               >
                 <Printer size={14} strokeWidth={2.5} />
                 Imprimir
