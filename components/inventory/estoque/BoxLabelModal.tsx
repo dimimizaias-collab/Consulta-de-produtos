@@ -4,6 +4,11 @@ import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Printer, X } from 'lucide-react';
 import QRCode from 'qrcode';
+import { cn } from '@/lib/utils';
+import {
+  modalBackdropCls, modalCls, barCls, barChipCls, barTitleCls, barSubtitleCls, closeBtnCls,
+  footerCls, btnCls, btnPrimaryCls,
+} from '../labelUi';
 
 interface BoxLabelModalProps {
   isOpen: boolean;
@@ -77,60 +82,42 @@ export function BoxLabelModal({ isOpen, onClose, boxCode, shelfName }: BoxLabelM
         <motion.div
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
         >
+          <div className={modalBackdropCls} onClick={onClose} />
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-            className="w-full max-w-xs bg-[#FDFAF0] dark:bg-[#1E1E18] rounded-3xl overflow-hidden shadow-2xl border border-on-surface/[0.06]"
+            initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            className={cn(modalCls, 'max-w-xs')}
           >
-            {/* Header */}
-            <div className="bg-[#FFE500] border-b border-[#D4C000] px-5 py-4 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-black/[0.09] flex items-center justify-center shrink-0">
-                <Printer size={16} strokeWidth={2.5} color="#1A1A0E" />
+            <div className={barCls}>
+              <div className={barChipCls}><Printer size={15} strokeWidth={2.5} /></div>
+              <div className="flex-1 min-w-0">
+                <p className={barTitleCls}>Etiqueta da caixa</p>
+                <p className={barSubtitleCls}>QR code</p>
               </div>
-              <div className="flex-1">
-                <p className="text-[9px] font-black uppercase tracking-[0.14em] text-[#1A1A0E]/50 mb-0.5">Impressão</p>
-                <p className="text-base font-black text-[#1A1A0E]">Etiqueta da Caixa</p>
-              </div>
-              <button
-                onClick={onClose}
-                className="w-7 h-7 rounded-[9px] bg-black/[0.08] border border-black/[0.10] flex items-center justify-center text-[#1A1A0E]/40 hover:bg-red-500/10 hover:text-red-600 transition-colors"
-              >
-                <X size={13} strokeWidth={2.5} />
-              </button>
+              <button onClick={onClose} className={closeBtnCls}><X size={14} strokeWidth={2.5} /></button>
             </div>
 
-            {/* Label preview */}
-            <div className="p-5">
-              <div className="flex flex-col items-center gap-2 border-2 border-dashed border-on-surface/[0.14] rounded-2xl p-5 bg-white dark:bg-[#252520]">
+            <div className="p-3.5">
+              <div className="flex flex-col items-center gap-1.5 p-4 bg-white border border-[#E0D8BF] dark:border-white/[0.10]">
                 {qrSvg ? (
-                  <div
-                    className="w-40 h-40 [&>svg]:w-full [&>svg]:h-full rounded-lg overflow-hidden"
-                    dangerouslySetInnerHTML={{ __html: qrSvg }}
-                  />
+                  <div className="w-40 h-40 [&>svg]:w-full [&>svg]:h-full" dangerouslySetInnerHTML={{ __html: qrSvg }} />
                 ) : (
-                  <div className="w-40 h-40 rounded-lg bg-on-surface/[0.05]" />
+                  <div className="w-40 h-40 bg-black/[0.05]" />
                 )}
-                <p className="font-mono text-2xl font-black text-on-surface tracking-wide">{boxCode}</p>
+                <p className="font-mono text-[22px] font-bold text-black tracking-wide">{boxCode}</p>
                 {shelfName && (
-                  <p className="text-[11px] font-black text-on-surface/40 uppercase tracking-[0.10em] text-center">{shelfName}</p>
+                  <p className="text-[10px] font-black text-black/60 uppercase tracking-[0.10em] text-center">{shelfName}</p>
                 )}
               </div>
+              <p className="text-[10.5px] font-semibold text-on-surface/40 text-center mt-2">A leitora precisa ser 2D (imager) para ler QR.</p>
             </div>
 
-            {/* Footer */}
-            <div className="px-5 pb-5">
-              <button
-                onClick={handlePrint}
-                disabled={!qrSvg}
-                className="w-full py-3 rounded-xl text-sm font-black bg-[#1A1A0E] text-[#FFE500] hover:bg-[#2A2A1E] dark:bg-[#FFE500] dark:text-[#1A1A0E] dark:hover:bg-[#F5DB00] transition-colors flex items-center justify-center gap-2 active:scale-[0.97] disabled:opacity-40"
-              >
-                <Printer size={14} strokeWidth={2.5} />
-                Imprimir
+            <div className={footerCls}>
+              <button onClick={onClose} className={btnCls}>Cancelar</button>
+              <button onClick={handlePrint} disabled={!qrSvg} className={cn(btnPrimaryCls, 'flex-1')}>
+                <Printer size={14} strokeWidth={2.5} /> Imprimir
               </button>
             </div>
           </motion.div>

@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="pt-BR" class="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estoque — mockup padrão quadrado</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #FFFCEC; --text: #1A1A0E; --muted: rgba(26,26,10,0.45); --faint: rgba(26,26,10,0.28);
+    --hdr: #FBF35E; --hdr-border: #D9CF45; --chip: rgba(26,26,10,0.09); --chip-c: #1A1A0E;
+    --modal: #FDFAF0; --section: #F1EAD3; --card: #FFFFFF; --border: #E0D8BF; --border-hover: #CFC4A2;
+    --th: #FFEC4D; --th-bottom: #8F7E10; --th-line: #B8A31F; --th-text: rgba(26,26,10,0.55); --grid: #A8A290;
+    --row-odd: #FAF7EE; --row-hover: #FFF8D0; --foot: #EFE7CD; --foot-border: #DDD2B0; --view: rgba(0,0,0,0.035);
+    --green: #0A7A55; --amber: #92400E;
+    --tabshadow: inset 0 6px 8px -5px rgba(26,26,10,0.35);
+  }
+  html.dark {
+    --bg: #161612; --text: #F2F0E3; --muted: rgba(242,240,227,0.42); --faint: rgba(242,240,227,0.25);
+    --hdr: #252520; --hdr-border: rgba(242,240,227,0.08); --chip: rgba(216,30,30,0.16); --chip-c: #D81E1E;
+    --modal: #1E1E18; --section: #181814; --card: #1E1E18; --border: rgba(242,240,227,0.10); --border-hover: rgba(242,240,227,0.20);
+    --grid: rgba(242,240,227,0.18); --th-text: rgba(26,26,10,0.58);
+    --row-odd: #1A1A15; --row-hover: rgba(255,229,0,0.06); --foot: #181814; --foot-border: rgba(242,240,227,0.08); --view: rgba(255,255,255,0.03);
+    --green: #34D399; --amber: #FCD34D;
+    --tabshadow: inset 0 6px 8px -5px rgba(0,0,0,0.55);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; min-height: 100vh; }
+  button, input { font-family: inherit; }
+  .mono { font-family: 'DM Mono', monospace; font-variant-numeric: tabular-nums; }
+
+  .anno { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 100; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; padding: 8px 10px; border-radius: 14px; background: #1A1A0E; color: #F2F0E3; font-size: 12px; font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+  .anno b { color: #FFE500; margin-right: 4px; }
+  .anno button { border: 1px solid rgba(242,240,227,.18); background: transparent; color: #F2F0E3; padding: 5px 10px; border-radius: 999px; cursor: pointer; font-weight: 700; font-size: 11px; }
+  .anno button.on { background: #FFE500; color: #1A1A0E; border-color: #FFE500; }
+
+  .hdr { position: fixed; top: 0; left: 0; right: 0; z-index: 10; height: 44px; display: flex; align-items: center; background: #2B2B26; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .hdr .logo { width: 64px; display: grid; place-items: center; }
+  .hdr .logo span { width: 32px; height: 32px; display: grid; place-items: center; background: #fff; color: #D81E1E; font-size: 8.5px; font-weight: 900; }
+  .hdr h1 { margin: 0; font-size: 15px; font-weight: 900; color: #F2F0E3; }
+  .rail { position: fixed; left: 0; top: 44px; bottom: 0; width: 64px; background: var(--hdr); border-right: 1px solid var(--hdr-border); }
+  main { margin-left: 64px; padding-top: 44px; }
+  .tabs { display: flex; width: max-content; }
+  .tab { height: 32px; min-width: 120px; padding: 0 14px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--hdr-border); border-top: 0; margin-left: -1px; background: var(--hdr); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; box-shadow: var(--tabshadow); }
+  .tab:first-child { margin-left: 0; border-left: 0; }
+  .tab span { opacity: .55; } .tab.on { box-shadow: var(--tabshadow), inset 0 -3px 0 #D81E1E; } .tab.on span { opacity: 1; }
+  .page { padding: 14px 28px 100px; display: flex; flex-direction: column; gap: 10px; }
+
+  /* Barra de ferramentas */
+  .tb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .count { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .count b { color: var(--text); font-weight: 900; }
+  .search { position: relative; }
+  .search i { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--faint); font-size: 12px; }
+  .search input { height: 28px; width: 320px; background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 0 10px 0 30px; font-size: 12px; font-weight: 600; outline: none; caret-color: #D81E1E; }
+  .search input.mono { font-family: 'DM Mono', monospace; }
+  .search input::placeholder { color: var(--faint); font-weight: 500; font-family: 'DM Sans', sans-serif; }
+  .search input:focus { border-color: #D81E1E; box-shadow: 0 0 0 2px rgba(216,30,30,.12); }
+  .seg { display: flex; border: 1px solid var(--border); background: var(--card); }
+  .seg button { height: 26px; padding: 0 10px; border: 0; background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.on { background: #D81E1E; color: #fff; }
+  .seg button .n { font-size: 9px; font-weight: 900; padding: 0 5px; line-height: 15px; border-radius: 999px; background: rgba(0,0,0,.10); }
+  html.dark .seg button .n { background: rgba(255,255,255,.10); }
+  .seg button.on .n { background: rgba(255,255,255,.25); }
+  .btn { height: 28px; padding: 0 12px; display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; cursor: pointer; }
+  .btn:hover { border-color: var(--border-hover); }
+  .btn.pri { background: #D81E1E; border-color: #D81E1E; color: #fff; }
+  .btn.pri:hover { background: #B91818; }
+  .ml { margin-left: auto; }
+
+  /* Mapa: seção por prateleira */
+  .sec { background: var(--section); border: 1px solid var(--border); }
+  .sh { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; background: var(--th); border-bottom: 1.5px solid var(--th-bottom); }
+  .sh .t { font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: .08em; color: #1A1A0E; }
+  .sh .c { font-size: 10px; font-weight: 800; color: var(--th-text); }
+  .sh .acts { margin-left: auto; display: flex; gap: 4px; }
+  .ib { width: 22px; height: 22px; display: grid; place-items: center; border: 1px solid rgba(26,26,10,.18); background: rgba(255,255,255,.55); color: rgba(26,26,10,.6); font-size: 11px; cursor: pointer; }
+  .ib:hover { background: #fff; color: #1A1A0E; }
+  .ib.del:hover { color: #D81E1E; border-color: rgba(216,30,30,.35); }
+  .sec.loose .sh { background: var(--view); border-bottom: 1px solid var(--border); }
+  .sec.loose .sh .t { color: var(--muted); }
+  .sec.loose .sh .c { color: var(--faint); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; padding: 10px; }
+  .box { background: var(--card); border: 1px solid var(--border); display: flex; flex-direction: column; cursor: pointer; transition: border-color .13s, box-shadow .13s; }
+  .box:hover { border-color: #D4C000; box-shadow: inset 0 0 0 1px #FFE500; }
+  .box .top { display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 8px; }
+  .box .qr { width: 34px; height: 34px; flex-shrink: 0; border: 1px solid var(--border); background: #fff; display: grid; place-items: center; }
+  .box .qr svg { width: 26px; height: 26px; }
+  .box .code { font-family: 'DM Mono', monospace; font-size: 17px; font-weight: 500; letter-spacing: .02em; line-height: 1.1; }
+  .box .desc { font-size: 10.5px; font-weight: 600; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .box .bot { margin-top: auto; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 10px; height: 32px; border-top: 1px solid var(--border); background: var(--view); }
+  .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .05em; padding: 0 5px; line-height: 16px; border: 1px solid currentColor; }
+  .badge.ok { color: var(--green); }
+  .badge.zero { color: var(--faint); }
+  .box .bot .acts { margin-left: auto; display: flex; gap: 3px; opacity: 0; transition: opacity .13s; }
+  .box:hover .bot .acts { opacity: 1; }
+  .sb { width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--border); background: var(--card); color: var(--muted); font-size: 11px; cursor: pointer; }
+  .sb:hover { color: var(--text); border-color: var(--border-hover); }
+  .sb.y:hover { background: #FFE500; border-color: #D4C000; color: #1A1A0E; }
+  .sb.del:hover { color: #D81E1E; border-color: rgba(216,30,30,.35); background: rgba(216,30,30,.06); }
+  .add { min-height: 92px; border: 1.5px dashed var(--border-hover); background: transparent; color: var(--faint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; cursor: pointer; }
+  .add:hover { border-color: #D4C000; color: var(--text); background: rgba(255,229,0,.05); }
+  .add span { font-size: 18px; font-weight: 500; }
+
+  /* Buscar: tabela */
+  .tbl { background: var(--card); border: 1px solid var(--border); overflow-x: auto; }
+  table { width: 100%; min-width: 900px; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+  th { height: 32px; padding: 0 10px; background: var(--th); text-align: left; box-shadow: inset -1px 0 0 var(--th-line), inset 0 -1.5px 0 var(--th-bottom); font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; color: var(--th-text); white-space: nowrap; }
+  th:last-child { box-shadow: inset 0 -1.5px 0 var(--th-bottom); }
+  th.r, td.r { text-align: right; }
+  td { height: 40px; padding: 0 10px; border-right: 1px solid var(--grid); border-bottom: 1px solid var(--grid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  td:last-child { border-right: 0; }
+  tr.ev { background: var(--card); } tr.od { background: var(--row-odd); }
+  tbody tr:hover { background: var(--row-hover); }
+  .idx { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--faint); }
+  .pn { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+  .pn .img { width: 26px; height: 26px; flex-shrink: 0; background: var(--view); border: 1px solid var(--border); }
+  .loc { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; margin-right: 4px; background: #FFE500; border: 1px solid #D4C000; color: #1A1A0E; font-size: 11px; font-weight: 800; cursor: pointer; }
+  .loc .mono { font-size: 11px; }
+  .loc small { font-weight: 700; opacity: .6; font-size: 10px; }
+  .loc:hover { background: #F5DB00; }
+  .none { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border: 1px dashed var(--border-hover); color: var(--faint); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+
+  /* Planta (toolbar do editor) */
+  .plant { background: var(--card); border: 1px solid var(--border); height: 420px; position: relative; background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 24px 24px; }
+  .blk { position: absolute; background: var(--section); border: 1.5px solid var(--th-bottom); display: flex; flex-direction: column; }
+  .blk b { height: 20px; display: flex; align-items: center; padding: 0 6px; background: var(--th); font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .08em; color: #1A1A0E; border-bottom: 1px solid var(--th-bottom); }
+  .blk small { padding: 4px 6px; font-size: 10px; font-weight: 700; color: var(--muted); }
+
+  /* Modal */
+  .ov { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.55); display: none; place-items: center; padding: 16px; }
+  .ov.show { display: grid; }
+  .modal { width: min(460px, 100%); max-height: 90vh; display: flex; flex-direction: column; background: var(--modal); border: 1px solid rgba(0,0,0,.12); box-shadow: 0 25px 50px -12px rgba(0,0,0,.4); animation: mopen .2s cubic-bezier(.23,1,.32,1); }
+  html.dark .modal { border-color: rgba(255,255,255,.08); }
+  .modal.sm { width: min(340px, 100%); }
+  @keyframes mopen { from { opacity: 0; transform: scale(.97); } }
+  .mh { height: 48px; padding: 0 12px 0 14px; display: flex; align-items: center; gap: 11px; background: var(--hdr); border-bottom: 1px solid var(--hdr-border); flex-shrink: 0; }
+  .mh .ic { width: 30px; height: 30px; display: grid; place-items: center; background: var(--chip); color: var(--chip-c); font-weight: 900; }
+  .mh .tt { flex: 1; min-width: 0; }
+  .mh h2 { margin: 0; font-size: 15px; font-weight: 900; line-height: 1.15; }
+  .mh p { margin: 0; font-size: 10.5px; font-weight: 700; color: var(--muted); }
+  .mh .x { width: 30px; height: 30px; border: 1px solid rgba(0,0,0,.14); background: transparent; color: var(--muted); cursor: pointer; font-weight: 900; }
+  html.dark .mh .x { border-color: rgba(255,255,255,.1); }
+  .mh .x:hover { color: #D81E1E; background: rgba(216,30,30,.09); border-color: rgba(216,30,30,.25); }
+  .mb { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .ssec { background: var(--section); border: 1px solid var(--border); }
+  .ssh { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--th); border-bottom: 1.5px solid var(--th-bottom); }
+  .ssh b { font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; color: var(--th-text); }
+  .ssh .r { margin-left: auto; font-size: 10px; font-weight: 800; color: var(--th-text); }
+  .row { display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 40px; background: var(--card); border-top: 1px solid #B5AA86; }
+  html.dark .row { border-color: rgba(242,240,227,.10); }
+  .row:first-child { border-top: 0; }
+  .row .nm { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .nm small { display: block; font-family: 'DM Mono', monospace; font-size: 10px; font-weight: 400; color: var(--faint); }
+  .row .q { font-family: 'DM Mono', monospace; font-size: 12px; font-weight: 500; }
+  .mf { padding: 10px 14px; background: var(--foot); border-top: 1px solid var(--foot-border); display: flex; gap: 8px; flex-shrink: 0; }
+  .mf .btn { height: 36px; padding: 0 18px; font-size: 12px; }
+  .mf .grow { flex: 1; justify-content: center; }
+  .lbl { border: 1px solid var(--border); background: #fff; display: flex; flex-direction: column; align-items: center; padding: 16px; gap: 6px; color: #000; }
+  .lbl .qrbig { width: 150px; height: 150px; }
+  .lbl .c { font-family: 'Courier New', monospace; font-size: 22px; font-weight: 700; }
+  .lbl .s { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; }
+  .hint { font-size: 10.5px; font-weight: 600; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<div class="hdr"><div class="logo"><span>LOGO</span></div><h1>Inventory</h1></div>
+<div class="rail"></div>
+<main>
+  <div class="tabs">
+    <div class="tab"><span>Produtos</span></div>
+    <div class="tab"><span>Produtos Mãe</span></div>
+    <div class="tab on"><span>Estoque</span></div>
+  </div>
+
+  <div class="page">
+    <!-- Barra de ferramentas -->
+    <div class="tb">
+      <span class="count"><b>14</b> caixas · <b>4</b> prateleiras</span>
+      <div class="search"><i>⌗</i><input class="mono" placeholder="Escaneie o QR ou digite o código da caixa…"></div>
+      <div class="seg" id="seg">
+        <button data-v="planta">▦ Planta</button>
+        <button data-v="mapa" class="on">▤ Mapa</button>
+        <button data-v="buscar">⌕ Buscar produto</button>
+      </div>
+      <button class="btn ml">+ Prateleira</button>
+      <button class="btn pri">+ Caixa</button>
+    </div>
+
+    <!-- MAPA -->
+    <div id="v-mapa" style="display:flex;flex-direction:column;gap:10px">
+      <div class="sec">
+        <div class="sh"><span class="t">Prateleira A</span><span class="c">4 caixas</span>
+          <div class="acts"><button class="ib">✎</button><button class="ib del">🗑</button></div></div>
+        <div class="grid" id="gridA"></div>
+      </div>
+      <div class="sec">
+        <div class="sh"><span class="t">Prateleira B — Fundos</span><span class="c">3 caixas</span>
+          <div class="acts"><button class="ib">✎</button><button class="ib del">🗑</button></div></div>
+        <div class="grid" id="gridB"></div>
+      </div>
+      <div class="sec loose">
+        <div class="sh"><span class="t">Sem prateleira</span><span class="c">2 caixas</span></div>
+        <div class="grid" id="gridN"></div>
+      </div>
+    </div>
+
+    <!-- BUSCAR -->
+    <div id="v-buscar" style="display:none;flex-direction:column;gap:6px">
+      <div class="tb"><div class="search"><i>⌕</i><input value="parafuso" placeholder="Buscar produto por nome, EAN ou SKU…"></div>
+        <span class="count"><b>4</b> produtos</span></div>
+      <div class="tbl">
+        <table>
+          <colgroup><col style="width:44px"><col><col style="width:160px"><col style="width:380px"></colgroup>
+          <thead><tr><th class="r">#</th><th>Produto</th><th>EAN / SKU</th><th>Onde está</th></tr></thead>
+          <tbody>
+            <tr class="ev"><td class="r idx">1</td><td><div class="pn"><span class="img"></span>Parafuso Phillips 4x40 cx 100</div></td><td class="mono">7891234500017</td><td><span class="loc"><span class="mono">CX-001</span><small>· Prat. A</small></span><span class="loc"><span class="mono">CX-007</span><small>· Prat. B</small></span></td></tr>
+            <tr class="od"><td class="r idx">2</td><td><div class="pn"><span class="img"></span>Parafuso sextavado 1/4 zincado</div></td><td class="mono">7891234500024</td><td><span class="loc"><span class="mono">CX-003</span><small>· Prat. A</small></span></td></tr>
+            <tr class="ev"><td class="r idx">3</td><td><div class="pn"><span class="img"></span>Parafuso para drywall 3,5x25</div></td><td class="mono">PAR-DW-25</td><td><span class="none">Não alocado</span></td></tr>
+            <tr class="od"><td class="r idx">4</td><td><div class="pn"><span class="img"></span>Parafuso auto-brocante 4,2x13</div></td><td class="mono">7891234500048</td><td><span class="loc"><span class="mono">CX-012</span></span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- PLANTA -->
+    <div id="v-planta" style="display:none;flex-direction:column;gap:6px">
+      <div class="tb"><div class="search"><i>⌕</i><input placeholder="Localizar produto na planta…"></div>
+        <span class="count">Arraste as prateleiras para posicionar</span></div>
+      <div class="plant">
+        <div class="blk" style="left:48px;top:48px;width:216px;height:72px"><b>Prateleira A</b><small>4 caixas</small></div>
+        <div class="blk" style="left:48px;top:168px;width:216px;height:72px"><b>Prateleira B — Fundos</b><small>3 caixas</small></div>
+        <div class="blk" style="left:360px;top:48px;width:96px;height:192px"><b>Prat. C</b><small>5 caixas</small></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- Modal detalhe da caixa -->
+<div class="ov" id="ovDetail">
+  <div class="modal">
+    <div class="mh"><div class="ic">▣</div><div class="tt"><h2 class="mono">CX-001</h2><p>Prateleira A · Ferragens miúdas</p></div><button class="x" data-close>✕</button></div>
+    <div class="mb">
+      <div class="ssec">
+        <div class="ssh"><b>Conteúdo</b><span class="r">3 produtos</span></div>
+        <div>
+          <div class="row"><div class="nm">Parafuso Phillips 4x40 cx 100<small>7891234500017</small></div><span class="q">× 12</span></div>
+          <div class="row"><div class="nm">Bucha nylon 6mm cx 100<small>7891234500031</small></div><span class="q">× 8</span></div>
+          <div class="row"><div class="nm">Arruela lisa 1/4<small>ARR-14</small></div><span class="q">× 40</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="mf"><button class="btn">⎙ Etiqueta</button><button class="btn">✎ Editar</button><button class="btn pri grow">Gerenciar conteúdo</button></div>
+  </div>
+</div>
+
+<!-- Modal etiqueta QR -->
+<div class="ov" id="ovLabel">
+  <div class="modal sm">
+    <div class="mh"><div class="ic">⎙</div><div class="tt"><h2>Etiqueta da caixa</h2><p>QR code · 40 × 40 mm</p></div><button class="x" data-close>✕</button></div>
+    <div class="mb">
+      <div class="lbl"><svg class="qrbig" id="qrBig" viewBox="0 0 29 29" shape-rendering="crispEdges"></svg><span class="c">CX-001</span><span class="s">Prateleira A</span></div>
+      <p class="hint">Leitora precisa ser 2D (imager) para ler QR.</p>
+    </div>
+    <div class="mf"><button class="btn" data-close>Cancelar</button><button class="btn pri grow">⎙ Imprimir</button></div>
+  </div>
+</div>
+
+<div class="anno">
+  <b>Estoque</b>
+  <button data-th="light">Claro</button><button data-th="dark">Escuro</button>
+  <span style="opacity:.4">|</span>
+  <button data-open="ovDetail">Detalhe da caixa</button><button data-open="ovLabel">Etiqueta QR</button>
+</div>
+
+<script>
+  // QR decorativo (padrão fixo com os 3 marcadores) só para o mockup
+  function qrPath(n) {
+    let d = '';
+    const finder = (x, y) => { d += `M${x} ${y}h7v7h-7zM${x+1} ${y+1}v5h5v-5zM${x+2} ${y+2}h3v3h-3z`; };
+    let seed = 7;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const inF = (x < 8 && y < 8) || (x > n-9 && y < 8) || (x < 8 && y > n-9);
+      seed = (seed * 9301 + 49297) % 233280;
+      if (!inF && seed / 233280 > 0.52) d += `M${x} ${y}h1v1h-1z`;
+    }
+    finder(0, 0); finder(n-7, 0); finder(0, n-7);
+    return d;
+  }
+  const small = `<svg viewBox="-2 -2 25 25" shape-rendering="crispEdges"><path fill-rule="evenodd" fill="#000" d="${qrPath(21)}"/></svg>`;
+  document.getElementById('qrBig').innerHTML = `<rect x="0" y="0" width="29" height="29" fill="#fff"/><g transform="translate(4 4)"><path fill-rule="evenodd" fill="#000" d="${qrPath(21)}"/></g>`;
+
+  const card = (code, desc, n) => `<div class="box" data-open="ovDetail"><div class="top"><div class="qr">${small}</div><div style="min-width:0"><div class="code">${code}</div><div class="desc">${desc}</div></div></div>
+    <div class="bot"><span class="badge ${n ? 'ok' : 'zero'}">${n} ${n === 1 ? 'produto' : 'produtos'}</span>
+    <div class="acts"><button class="sb y" title="Etiqueta" data-open="ovLabel">⎙</button><button class="sb" title="Editar">✎</button><button class="sb del" title="Excluir">🗑</button></div></div></div>`;
+  const add = `<button class="add"><span>+</span>Nova caixa</button>`;
+  gridA.innerHTML = card('CX-001','Ferragens miúdas',3) + card('CX-002','Elétrica',7) + card('CX-003','Parafusos sextavados',2) + card('CX-004','',0) + add;
+  gridB.innerHTML = card('CX-007','Reposição',5) + card('CX-008','Hidráulica',4) + card('CX-009','Pintura',1) + add;
+  gridN.innerHTML = card('CX-012','Avulsos',6) + card('CX-013','',0);
+
+  document.querySelectorAll('#seg button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('#seg button').forEach(x => x.classList.toggle('on', x === b));
+    ['planta','mapa','buscar'].forEach(v => document.getElementById('v-'+v).style.display = v === b.dataset.v ? 'flex' : 'none');
+  });
+  const syncTh = () => document.querySelectorAll('[data-th]').forEach(b => b.classList.toggle('on', document.documentElement.classList.contains(b.dataset.th)));
+  document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { document.documentElement.className = b.dataset.th; syncTh(); });
+  syncTh();
+  document.addEventListener('click', e => {
+    const o = e.target.closest('[data-open]');
+    if (o) { e.stopPropagation(); document.querySelectorAll('.ov').forEach(x => x.classList.remove('show')); document.getElementById(o.dataset.open).classList.add('show'); return; }
+    if (e.target.closest('[data-close]') || e.target.classList.contains('ov')) document.querySelectorAll('.ov').forEach(x => x.classList.remove('show'));
+  });
+</script>
+</body>
+</html>

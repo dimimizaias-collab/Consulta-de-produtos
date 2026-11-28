@@ -2,10 +2,15 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Edit2, X, Search, Plus, Minus, Trash2 } from 'lucide-react';
+import { ListPlus, X, Search, Plus, Minus, Trash2, Package } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import { type StorageBox } from './AddEditBoxModal';
+import {
+  modalBackdropCls, modalCls, barCls, barChipCls, barTitleCls, barSubtitleCls, closeBtnCls,
+  sectionCls, sectionHeadCls, sectionTitleCls, sectionCountCls, rowCls, inputCls,
+  iconBtnCls, deleteBtnCls, footerCls, btnPrimaryCls,
+} from '../labelUi';
 
 export type BoxContent = {
   id: string;
@@ -32,10 +37,7 @@ export function ManageBoxContentsModal({ isOpen, onClose, onSaved, box, allProdu
   const fetchContents = async () => {
     if (!box) return;
     setLoading(true);
-    const { data } = await supabase
-      .from('box_contents')
-      .select('*')
-      .eq('box_id', box.id);
+    const { data } = await supabase.from('box_contents').select('*').eq('box_id', box.id);
     setContents((data ?? []).map((r: any) => ({
       id: r.id, boxId: r.box_id, productId: r.product_id, quantity: r.quantity,
       product: allProducts.find(p => p.id === r.product_id),
@@ -91,123 +93,109 @@ export function ManageBoxContentsModal({ isOpen, onClose, onSaved, box, allProdu
 
   const handleClose = () => { onSaved(); onClose(); };
 
+  const thumb = (p: any) => (
+    <div className="w-7 h-7 shrink-0 overflow-hidden bg-on-surface/[0.06] border border-[#E0D8BF] dark:border-white/[0.10] flex items-center justify-center">
+      {p?.image ? <img src={p.image} alt="" className="w-full h-full object-cover" /> : <Package size={13} className="text-on-surface/30" />}
+    </div>
+  );
+
   return (
     <AnimatePresence>
       {isOpen && (
         <motion.div
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-          onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
         >
+          <div className={modalBackdropCls} onClick={handleClose} />
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-            className="w-full max-w-md bg-[#FDFAF0] dark:bg-[#1E1E18] rounded-3xl overflow-hidden shadow-2xl border border-on-surface/[0.06] flex flex-col max-h-[85vh]"
+            initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            className={cn(modalCls, 'max-w-md')}
           >
-            {/* Header */}
-            <div className="bg-[#FFE500] border-b border-[#D4C000] px-5 py-4 flex items-center gap-3 shrink-0">
-              <div className="w-9 h-9 rounded-xl bg-black/[0.09] flex items-center justify-center shrink-0">
-                <Edit2 size={15} strokeWidth={2.5} color="#1A1A0E" />
-              </div>
+            <div className={barCls}>
+              <div className={barChipCls}><ListPlus size={15} strokeWidth={2.5} /></div>
               <div className="flex-1 min-w-0">
-                <p className="text-[9px] font-black uppercase tracking-[0.14em] text-[#1A1A0E]/50 mb-0.5">Conteúdo</p>
-                <p className="text-base font-black text-[#1A1A0E] truncate font-mono">{box?.code}</p>
+                <p className={cn(barTitleCls, 'font-mono')}>{box?.code}</p>
+                <p className={barSubtitleCls}>Conteúdo da caixa</p>
               </div>
-              <button onClick={handleClose} className="w-7 h-7 rounded-[9px] bg-black/[0.08] border border-black/[0.10] flex items-center justify-center text-[#1A1A0E]/40 hover:bg-red-500/10 hover:text-red-600 transition-colors shrink-0">
-                <X size={13} strokeWidth={2.5} />
-              </button>
+              <button onClick={handleClose} className={closeBtnCls}><X size={14} strokeWidth={2.5} /></button>
             </div>
 
-            {/* Search to add */}
-            <div className="px-5 pt-4 pb-2 shrink-0">
-              <div className="flex items-center gap-2 rounded-xl border border-on-surface/[0.12] focus-within:border-[#D4C000] px-3.5 py-2.5 bg-white dark:bg-[#252520] transition-colors">
-                <Search size={14} strokeWidth={2} className="text-on-surface/35 shrink-0" />
+            <div className="flex-1 overflow-y-auto p-3.5 flex flex-col gap-3">
+              {/* Busca para adicionar */}
+              <div className="relative">
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 pointer-events-none" />
                 <input
+                  autoFocus
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   placeholder="Buscar produto para adicionar…"
-                  className="flex-1 bg-transparent text-sm font-medium text-on-surface outline-none placeholder:text-on-surface/30"
+                  className={cn(inputCls, 'pl-8')}
                 />
+                <AnimatePresence>
+                  {filteredProducts.length > 0 && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                      transition={{ duration: 0.13, ease: [0.23, 1, 0.32, 1] }}
+                      className="absolute top-[calc(100%+4px)] left-0 right-0 z-10 bg-white dark:bg-[#2E2E28] border border-[#E0D8BF] dark:border-white/[0.10] shadow-xl"
+                    >
+                      {filteredProducts.map((p, i) => (
+                        <button
+                          key={p.id}
+                          onClick={() => addProduct(p)}
+                          disabled={saving}
+                          className={cn(
+                            'w-full h-11 flex items-center gap-2.5 px-2.5 text-left hover:bg-[#FFF8D0] dark:hover:bg-[#FFE500]/[0.06] transition-colors',
+                            i > 0 && 'border-t border-[#E0D8BF] dark:border-white/[0.08]',
+                          )}
+                        >
+                          {thumb(p)}
+                          <div className="flex-1 min-w-0">
+                            <p className="text-[12px] font-bold text-on-surface truncate">{p.name}</p>
+                            <p className="text-[10px] font-mono text-on-surface/40">{p.ean || p.sku || '—'}</p>
+                          </div>
+                          <Plus size={13} className="text-[#D81E1E] shrink-0" />
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-              {/* Dropdown results */}
-              <AnimatePresence>
-                {filteredProducts.length > 0 && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.12 }}
-                    className="mt-1 rounded-xl border border-on-surface/[0.08] bg-white dark:bg-[#2E2E28] shadow-xl overflow-hidden"
-                  >
-                    {filteredProducts.map(p => (
-                      <button
-                        key={p.id}
-                        onClick={() => addProduct(p)}
-                        disabled={saving}
-                        className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-on-surface/[0.04] transition-colors text-left"
-                      >
-                        <div className="w-7 h-7 rounded-lg bg-on-surface/[0.06] flex items-center justify-center shrink-0 overflow-hidden">
-                          {p.image
-                            ? <img src={p.image} alt="" className="w-full h-full object-cover" />
-                            : <span className="text-sm">📦</span>}
-                        </div>
+
+              <div className={sectionCls}>
+                <div className={sectionHeadCls}>
+                  <span className={sectionTitleCls}>Na caixa</span>
+                  <span className={sectionCountCls}>{contents.length}</span>
+                </div>
+                {loading ? (
+                  <p className="text-[12px] font-semibold text-on-surface/40 text-center py-6">Carregando…</p>
+                ) : contents.length === 0 ? (
+                  <p className="text-[12px] font-semibold text-on-surface/40 text-center py-6">Nenhum produto nesta caixa ainda.</p>
+                ) : (
+                  <div className="p-2">
+                    {contents.map((c, i) => (
+                      <div key={c.id} className={cn(rowCls(i === 0), 'h-11 flex items-center gap-2.5 px-2.5')}>
+                        {thumb(c.product)}
                         <div className="flex-1 min-w-0">
-                          <p className="text-xs font-bold text-on-surface truncate">{p.name}</p>
-                          <p className="text-[10px] text-on-surface/40 font-mono">{p.ean || p.sku || '—'}</p>
+                          <p className="text-[12px] font-bold text-on-surface truncate">{c.product?.name ?? c.productId}</p>
+                          <p className="text-[10px] font-mono text-on-surface/40 truncate">{c.product?.ean || c.product?.sku || '—'}</p>
                         </div>
-                        <Plus size={13} className="text-on-surface/30 shrink-0" />
-                      </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button onClick={() => updateQty(c.id, -1)} className={iconBtnCls}><Minus size={11} strokeWidth={2.5} /></button>
+                          <span className="font-mono text-[12.5px] font-medium text-on-surface w-8 text-center">{c.quantity}</span>
+                          <button onClick={() => updateQty(c.id, 1)} className={iconBtnCls}><Plus size={11} strokeWidth={2.5} /></button>
+                        </div>
+                        <button onClick={() => removeContent(c.id)} className={deleteBtnCls} title="Remover"><Trash2 size={12} strokeWidth={2.5} /></button>
+                      </div>
                     ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            {/* Contents list */}
-            <div className="flex-1 overflow-y-auto px-5 pb-3 flex flex-col gap-2">
-              {loading ? (
-                <p className="text-sm text-on-surface/40 text-center py-6">Carregando…</p>
-              ) : contents.length === 0 ? (
-                <p className="text-sm text-on-surface/35 text-center py-6">Nenhum produto nesta caixa ainda.</p>
-              ) : (
-                contents.map(c => (
-                  <div key={c.id} className="flex items-center gap-3 bg-white dark:bg-[#252520] rounded-xl border border-on-surface/[0.07] px-3.5 py-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-on-surface/[0.06] flex items-center justify-center shrink-0 overflow-hidden">
-                      {c.product?.image
-                        ? <img src={c.product.image} alt="" className="w-full h-full object-cover" />
-                        : <span className="text-sm">📦</span>}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[12px] font-bold text-on-surface truncate">{c.product?.name ?? c.productId}</p>
-                      <p className="text-[10px] text-on-surface/40 font-mono">{c.product?.ean || c.product?.sku || '—'}</p>
-                    </div>
-                    {/* Qty controls */}
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button onClick={() => updateQty(c.id, -1)} className="w-6 h-6 rounded-lg bg-on-surface/[0.06] hover:bg-on-surface/[0.12] flex items-center justify-center transition-colors">
-                        <Minus size={11} strokeWidth={2.5} className="text-on-surface/60" />
-                      </button>
-                      <span className="font-mono text-sm font-black text-on-surface w-8 text-center">{c.quantity}</span>
-                      <button onClick={() => updateQty(c.id, 1)} className="w-6 h-6 rounded-lg bg-on-surface/[0.06] hover:bg-on-surface/[0.12] flex items-center justify-center transition-colors">
-                        <Plus size={11} strokeWidth={2.5} className="text-on-surface/60" />
-                      </button>
-                    </div>
-                    <button onClick={() => removeContent(c.id)} className="w-6 h-6 rounded-lg flex items-center justify-center text-on-surface/20 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0">
-                      <Trash2 size={12} strokeWidth={2.5} />
-                    </button>
                   </div>
-                ))
-              )}
+                )}
+              </div>
             </div>
 
-            {/* Footer */}
-            <div className="px-5 py-4 bg-[#FFF7B0] dark:bg-[#252520] border-t border-[#DDD000] dark:border-on-surface/[0.06] shrink-0">
-              <button
-                onClick={handleClose}
-                className="w-full py-2.5 rounded-xl text-sm font-black bg-[#1A1A0E] text-[#FFE500] hover:bg-[#2A2A1E] transition-colors"
-              >
-                Concluído
-              </button>
+            <div className={footerCls}>
+              <button onClick={handleClose} className={cn(btnPrimaryCls, 'flex-1')}>Concluído</button>
             </div>
           </motion.div>
         </motion.div>

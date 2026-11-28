@@ -1,12 +1,13 @@
 'use client';
 
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import QRCode from 'qrcode';
 import {
-  ScanLine, Plus, Edit2, Trash2, Printer, Package, Search, LayoutGrid, Map,
+  ScanLine, Plus, Edit2, Trash2, Printer, Package, Search, LayoutGrid, Map, X, Building2, Loader2, AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
+import { useCompanyScope } from '@/lib/company-scope';
 import { AddEditShelfModal, type Shelf } from './AddEditShelfModal';
 import { AddEditBoxModal, type StorageBox } from './AddEditBoxModal';
 import { BoxDetailModal } from './BoxDetailModal';
@@ -19,17 +20,35 @@ interface EstoqueManagerProps {
   products: any[];
 }
 
+// Classes do padrão quadrado (mesmas das barras de ferramentas de Notas / Distribuição).
+const fieldCls = 'h-7 bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10] pl-8 pr-7 text-xs font-semibold text-on-surface placeholder:text-on-surface/25 placeholder:font-medium placeholder:font-sans caret-[#D81E1E] outline-none hover:border-[#CFC4A2] dark:hover:border-white/[0.20] focus:!border-[#D81E1E] focus:shadow-[0_0_0_2px_rgba(216,30,30,0.12)] transition-[border-color,box-shadow]';
+const chipCls = 'h-7 flex items-center gap-1.5 px-2.5 border border-[#E0D8BF] dark:border-white/[0.10] text-[11px] font-bold text-on-surface/45 whitespace-nowrap';
+const toolBtnCls = 'h-7 px-3 flex items-center gap-1.5 border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-[10.5px] font-extrabold uppercase tracking-[0.05em] text-on-surface hover:border-[#CFC4A2] dark:hover:border-white/[0.20] active:scale-[0.97] transition-all disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap';
+const toolBtnPrimaryCls = 'h-7 px-3 flex items-center gap-1.5 bg-primary text-white text-[10.5px] font-extrabold uppercase tracking-[0.05em] hover:bg-[#B91818] active:scale-[0.97] transition-all disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap';
+const smallBtnCls = 'w-6 h-6 flex items-center justify-center border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-on-surface/50 hover:text-on-surface hover:border-[#CFC4A2] dark:hover:border-white/[0.20] active:scale-[0.94] transition-all';
+const smallDelCls = 'w-6 h-6 flex items-center justify-center border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-on-surface/50 hover:text-[#D81E1E] hover:border-[#D81E1E]/35 hover:bg-[#D81E1E]/[0.06] active:scale-[0.94] transition-all';
+const headBtnCls = 'w-[22px] h-[22px] flex items-center justify-center border border-black/[0.18] bg-white/55 text-[#1A1A0E]/60 hover:bg-white hover:text-[#1A1A0E] transition-colors';
+
 export function EstoqueManager({ products }: EstoqueManagerProps) {
+  const { scope, company, companies, isAdmin } = useCompanyScope();
+  // O Estoque é separado por loja: segue a loja escolhida em "Visualizar dados de".
+  // Em "Todas" o admin vê só o que ainda está "Sem loja", para atribuir uma loja.
+  const companyId = company?.id ?? null;
+  const legacyMode = !companyId && isAdmin && scope === 'all';
+  const blocked = !companyId && !legacyMode;
+
   const [view, setView] = useState<EstoqueView>('planta');
+  const activeView: EstoqueView = legacyMode ? 'mapa' : view;
 
   // Data
   const [shelves, setShelves] = useState<Shelf[]>([]);
   const [boxes, setBoxes] = useState<StorageBox[]>([]);
-  const [productCounts, setProductCounts] = useState<Record<string, number>>({});
+  const [productBoxMap, setProductBoxMap] = useState<Record<string, StorageBox[]>>({});
   const [loading, setLoading] = useState(true);
 
   // Scan field
   const [scanInput, setScanInput] = useState('');
+  const [scanError, setScanError] = useState('');
   const scanRef = useRef<HTMLInputElement>(null);
 
   // Modals
@@ -45,40 +64,57 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
   const [searchQuery, setSearchQuery] = useState('');
 
   const fetchAll = async () => {
+    if (blocked) { setShelves([]); setBoxes([]); setProductBoxMap({}); setLoading(false); return; }
     setLoading(true);
-    const [{ data: shelvesData }, { data: boxesData }, { data: countsData }] = await Promise.all([
-      supabase.from('shelves').select('*').order('name', { ascending: true }),
-      supabase.from('storage_boxes').select('*').order('code', { ascending: true }),
-      supabase.from('box_contents').select('box_id, quantity'),
+    const shelvesQ = supabase.from('shelves').select('*');
+    const boxesQ = supabase.from('storage_boxes').select('*');
+    const [{ data: shelvesData }, { data: boxesData }] = await Promise.all([
+      (companyId ? shelvesQ.eq('company_id', companyId) : shelvesQ.is('company_id', null)).order('name', { ascending: true }),
+      (companyId ? boxesQ.eq('company_id', companyId) : boxesQ.is('company_id', null)).order('code', { ascending: true }),
     ]);
-    setShelves((shelvesData ?? []).map((s: any) => ({ id: s.id, name: s.name, description: s.description })));
+    const boxIds = (boxesData ?? []).map((b: any) => b.id);
+    const { data: contentsData } = boxIds.length
+      ? await supabase.from('box_contents').select('box_id, product_id').in('box_id', boxIds)
+      : { data: [] as any[] };
 
-    // aggregate product counts per box
     const counts: Record<string, number> = {};
-    for (const row of countsData ?? []) {
-      counts[row.box_id] = (counts[row.box_id] ?? 0) + 1;
-    }
-    setProductCounts(counts);
+    for (const row of contentsData ?? []) counts[row.box_id] = (counts[row.box_id] ?? 0) + 1;
 
     const shelfMap: Record<string, string> = {};
     for (const s of shelvesData ?? []) shelfMap[s.id] = s.name;
 
-    setBoxes((boxesData ?? []).map((b: any) => ({
-      id: b.id, code: b.code, shelfId: b.shelf_id, description: b.description,
+    const mappedBoxes: StorageBox[] = (boxesData ?? []).map((b: any) => ({
+      id: b.id, code: b.code, shelfId: b.shelf_id, companyId: b.company_id ?? null, description: b.description,
       productCount: counts[b.id] ?? 0,
       shelfName: b.shelf_id ? shelfMap[b.shelf_id] : undefined,
-    })));
+    }));
+    const boxById: Record<string, StorageBox> = {};
+    for (const b of mappedBoxes) boxById[b.id] = b;
+    const map: Record<string, StorageBox[]> = {};
+    for (const row of contentsData ?? []) {
+      const box = boxById[row.box_id];
+      if (!box) continue;
+      (map[row.product_id] ??= []).push(box);
+    }
+
+    setShelves((shelvesData ?? []).map((s: any) => ({ id: s.id, name: s.name, description: s.description, companyId: s.company_id ?? null })));
+    setBoxes(mappedBoxes);
+    setProductBoxMap(map);
     setLoading(false);
   };
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => {
+    setDetailBox(null); setLabelBox(null); setScanInput(''); setScanError('');
+    fetchAll();
+  }, [companyId, legacyMode, blocked]);
 
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
     const code = scanInput.trim().toUpperCase();
     if (!code) return;
     const found = boxes.find(b => b.code === code);
-    if (found) { setDetailBox(found); setScanInput(''); }
+    if (found) { setDetailBox(found); setScanInput(''); setScanError(''); }
+    else setScanError(`Caixa ${code} não encontrada ${companyId ? 'nesta loja' : 'entre as sem loja'}.`);
   };
 
   const deleteShelf = async (shelf: Shelf) => {
@@ -93,42 +129,6 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
     fetchAll();
   };
 
-  // Search results: product → list of boxes
-  const searchResults = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    const q = searchQuery.toLowerCase();
-    return products.filter(p =>
-      p.name?.toLowerCase().includes(q) ||
-      p.ean?.toLowerCase().includes(q) ||
-      p.sku?.toLowerCase().includes(q)
-    ).map(p => ({
-      product: p,
-      locations: boxes.filter(b => {
-        // We check productCounts, but we need actual boxContents per product.
-        // This is handled by a separate state below.
-        return false; // placeholder — we use productBoxMap
-      }),
-    }));
-  }, [searchQuery, products]);
-
-  // For the buscar view we need a map: productId → boxes[]
-  const [productBoxMap, setProductBoxMap] = useState<Record<string, StorageBox[]>>({});
-
-  useEffect(() => {
-    const fetchBoxMap = async () => {
-      const { data } = await supabase.from('box_contents').select('box_id, product_id');
-      const map: Record<string, StorageBox[]> = {};
-      for (const row of data ?? []) {
-        const box = boxes.find(b => b.id === row.box_id);
-        if (!box) continue;
-        if (!map[row.product_id]) map[row.product_id] = [];
-        map[row.product_id].push(box);
-      }
-      setProductBoxMap(map);
-    };
-    if (boxes.length > 0) fetchBoxMap();
-  }, [boxes]);
-
   const buscarResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
     const q = searchQuery.toLowerCase();
@@ -138,252 +138,333 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
         p.ean?.toLowerCase().includes(q) ||
         p.sku?.toLowerCase().includes(q)
       )
-      .slice(0, 20)
+      .slice(0, 50)
       .map(p => ({ product: p, locations: productBoxMap[p.id] ?? [] }));
   }, [searchQuery, products, productBoxMap]);
 
-  // Group boxes by shelf
   const boxesByShelf = useMemo(() => {
     const map: Record<string, StorageBox[]> = {};
     for (const box of boxes) {
       const key = box.shelfId ?? '__none__';
-      if (!map[key]) map[key] = [];
-      map[key].push(box);
+      (map[key] ??= []).push(box);
     }
     return map;
   }, [boxes]);
 
   const unshelfedBoxes = boxesByShelf['__none__'] ?? [];
 
+  const openNewBox = (shelfId: string | null) => { setEditingBox(null); setDefaultBoxShelfId(shelfId); setShowAddBox(true); };
+  const openEditBox = (box: StorageBox) => { setEditingBox(box); setShowAddBox(true); };
+  const openNewShelf = () => { setEditingShelf(null); setShowAddShelf(true); };
+  const openEditShelf = (shelf: Shelf) => { setEditingShelf(shelf); setShowAddShelf(true); };
+
+  // ── Sem loja selecionada (não-admin, ou "Pessoal") ──
+  if (blocked) {
+    return (
+      <div className="bg-white dark:bg-[#1E1E18] p-10 border border-[#E0D8BF] dark:border-white/[0.10] flex items-center gap-8">
+        <div className="w-16 h-16 bg-on-surface/5 text-on-surface/20 flex items-center justify-center shrink-0">
+          <Building2 size={32} />
+        </div>
+        <div>
+          <h4 className="text-lg font-black text-on-surface leading-tight uppercase tracking-[0.1em]">Escolha uma loja</h4>
+          <p className="text-sm text-on-surface/40 font-medium mt-1 leading-relaxed">
+            O estoque é separado por loja. Selecione a loja em <b className="text-on-surface/60">Visualizar dados de</b>, no topo da página.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-5">
-      {/* Scan bar + action buttons */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <form onSubmit={handleScan} className="flex-1 min-w-[220px]">
-          <div className="flex items-center gap-2.5 bg-white dark:bg-[#252520] border border-on-surface/[0.12] focus-within:border-[#D4C000] rounded-2xl px-4 py-3 transition-colors">
-            <ScanLine size={16} strokeWidth={2} className="text-on-surface/35 shrink-0" />
-            <input
-              ref={scanRef}
-              value={scanInput}
-              onChange={e => setScanInput(e.target.value.toUpperCase())}
-              placeholder="Digite ou escaneie o código da caixa…"
-              className="flex-1 bg-transparent text-sm font-mono font-semibold text-on-surface outline-none placeholder:font-sans placeholder:font-medium placeholder:text-on-surface/30"
-            />
-            {scanInput && (
-              <button type="submit" className="text-[10px] font-black text-on-surface/40 hover:text-on-surface/70 uppercase tracking-wide transition-colors">
-                Buscar
-              </button>
-            )}
-          </div>
+    <div className="space-y-2.5">
+      {/* Barra de ferramentas */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className={chipCls}>
+          {legacyMode
+            ? <><AlertTriangle size={12} className="text-[#92400E] dark:text-[#FCD34D]" /> <b className="font-black text-on-surface">Sem loja</b></>
+            : <><Building2 size={12} /> <b className="font-black text-on-surface">{company?.nome_fantasia}</b></>}
+        </span>
+        <span className={chipCls}>
+          <b className="font-black text-on-surface">{boxes.length}</b> {boxes.length === 1 ? 'caixa' : 'caixas'} ·
+          <b className="font-black text-on-surface">{shelves.length}</b> {shelves.length === 1 ? 'prateleira' : 'prateleiras'}
+        </span>
+
+        <form onSubmit={handleScan} className="relative group">
+          <ScanLine size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 group-focus-within:text-primary transition-colors pointer-events-none" />
+          <input
+            ref={scanRef}
+            value={scanInput}
+            onChange={e => { setScanInput(e.target.value.toUpperCase()); setScanError(''); }}
+            placeholder="Escaneie o QR ou digite o código da caixa…"
+            className={cn(fieldCls, 'w-80 font-mono', scanError && '!border-[#D81E1E]')}
+          />
+          {scanInput && (
+            <button type="button" onClick={() => { setScanInput(''); setScanError(''); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface/30 hover:text-on-surface transition-colors">
+              <X size={13} />
+            </button>
+          )}
         </form>
 
-        <button
-          onClick={() => { setEditingShelf(null); setShowAddShelf(true); }}
-          className="flex items-center gap-2 px-4 py-3 rounded-2xl border border-on-surface/[0.12] bg-white dark:bg-[#252520] text-on-surface/65 hover:text-on-surface hover:border-on-surface/[0.20] text-[12.5px] font-bold transition-colors whitespace-nowrap"
-        >
-          <Plus size={14} strokeWidth={2.5} />
-          Nova Prateleira
-        </button>
-        <button
-          onClick={() => { setEditingBox(null); setDefaultBoxShelfId(null); setShowAddBox(true); }}
-          className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-[#FFE500] border border-[#D4C000] text-[#1A1A0E] text-[12.5px] font-black hover:bg-[#F5DB00] transition-colors whitespace-nowrap"
-        >
-          <Plus size={14} strokeWidth={2.5} />
-          Nova Caixa
-        </button>
-      </div>
+        {!legacyMode && (
+          <div className="flex border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18]">
+            {([['planta', 'Planta', Map], ['mapa', 'Mapa', LayoutGrid], ['buscar', 'Buscar produto', Search]] as const).map(([v, label, Icon], i) => (
+              <button
+                key={v}
+                onClick={() => setView(v)}
+                className={cn(
+                  'h-[26px] flex items-center gap-1.5 px-2.5 text-[10.5px] font-extrabold uppercase tracking-[0.05em] whitespace-nowrap transition-colors',
+                  i > 0 && 'border-l border-[#E0D8BF] dark:border-white/[0.10]',
+                  activeView === v ? 'bg-primary text-white' : 'text-on-surface/45 hover:text-on-surface',
+                )}
+              >
+                <Icon size={12} strokeWidth={2.5} />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
-      {/* View toggle */}
-      <div className="flex gap-1 bg-on-surface/[0.05] rounded-xl p-1 w-fit">
-        {(['planta', 'mapa', 'buscar'] as EstoqueView[]).map(v => (
-          <button
-            key={v}
-            onClick={() => setView(v)}
-            className={cn(
-              'flex items-center gap-2 px-4 py-2 rounded-[10px] text-[12px] font-extrabold uppercase tracking-wide transition-colors',
-              view === v
-                ? 'bg-white dark:bg-[#2E2E28] text-on-surface shadow-sm'
-                : 'text-on-surface/40 hover:text-on-surface/70'
-            )}
-          >
-            {v === 'planta' ? <Map size={13} strokeWidth={2.5} /> : v === 'mapa' ? <LayoutGrid size={13} strokeWidth={2.5} /> : <Search size={13} strokeWidth={2.5} />}
-            {v === 'planta' ? 'Planta' : v === 'mapa' ? 'Mapa' : 'Buscar Produto'}
+        <div className="ml-auto flex items-center gap-1.5">
+          <button onClick={openNewShelf} disabled={legacyMode} className={toolBtnCls}>
+            <Plus size={13} strokeWidth={3} /> Prateleira
           </button>
-        ))}
+          <button onClick={() => openNewBox(null)} disabled={legacyMode} className={toolBtnPrimaryCls}>
+            <Plus size={13} strokeWidth={3} /> Caixa
+          </button>
+        </div>
       </div>
 
-      {/* ─── PLANTA VIEW ─── */}
-      {view === 'planta' && (
+      {scanError && <p className="text-[11px] font-bold text-[#D81E1E]">{scanError}</p>}
+
+      {legacyMode && (
+        <div className="flex items-start gap-2.5 px-3 py-2.5 border border-[rgba(251,191,36,0.55)] dark:border-[rgba(251,191,36,0.40)] bg-[#FFFBEB] dark:bg-[rgba(251,191,36,0.07)] text-[12px] font-semibold text-[#92400E] dark:text-[#FCD34D]">
+          <AlertTriangle size={14} className="shrink-0 mt-px" />
+          <p>
+            Você está em <b>Todas as empresas</b>. Aqui aparecem só as prateleiras e caixas que ainda não têm loja.
+            Edite cada uma para atribuir uma loja. Para ver, criar e editar o estoque de uma loja, selecione-a em <b>Visualizar dados de</b>.
+          </p>
+        </div>
+      )}
+
+      {/* ─── PLANTA ─── */}
+      {activeView === 'planta' && companyId && (
         <PlantaManager
+          companyId={companyId}
           shelves={shelves}
           boxes={boxes}
           products={products}
           productBoxMap={productBoxMap}
           onSelectBox={setDetailBox}
-          onEditShelf={(shelf) => { setEditingShelf(shelf); setShowAddShelf(true); }}
-          onCreateShelf={() => { setEditingShelf(null); setShowAddShelf(true); }}
+          onEditShelf={openEditShelf}
+          onCreateShelf={openNewShelf}
         />
       )}
 
-      {/* ─── MAPA VIEW ─── */}
-      {view === 'mapa' && (
-        <div className="space-y-8">
+      {/* ─── MAPA ─── */}
+      {activeView === 'mapa' && (
+        <div className="flex flex-col gap-2.5">
           {loading && (
-            <p className="text-sm text-on-surface/40 text-center py-10">Carregando estoque…</p>
-          )}
-
-          {!loading && shelves.length === 0 && boxes.length === 0 && (
-            <div className="flex flex-col items-center gap-3 py-12 text-on-surface/35">
-              <Package size={40} strokeWidth={1.2} />
-              <p className="text-sm font-semibold">Nenhuma prateleira ou caixa ainda.</p>
-              <p className="text-xs">Crie uma prateleira e adicione caixas para começar.</p>
+            <div className="flex items-center justify-center py-10 bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10]">
+              <Loader2 size={18} className="animate-spin text-on-surface/30" />
             </div>
           )}
 
-          {shelves.map(shelf => {
+          {!loading && shelves.length === 0 && boxes.length === 0 && (
+            <div className="bg-white dark:bg-[#1E1E18] p-10 border border-[#E0D8BF] dark:border-white/[0.10] flex items-center gap-8">
+              <div className="w-16 h-16 bg-on-surface/5 text-on-surface/20 flex items-center justify-center shrink-0">
+                <Package size={32} />
+              </div>
+              <div>
+                <h4 className="text-lg font-black text-on-surface leading-tight uppercase tracking-[0.1em]">
+                  {legacyMode ? 'Tudo atribuído' : 'Estoque vazio'}
+                </h4>
+                <p className="text-sm text-on-surface/40 font-medium mt-1 leading-relaxed">
+                  {legacyMode
+                    ? 'Não há prateleiras nem caixas sem loja.'
+                    : 'Crie uma prateleira e adicione caixas para começar.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {!loading && shelves.map(shelf => {
             const shelfBoxes = boxesByShelf[shelf.id] ?? [];
             return (
-              <div key={shelf.id}>
-                {/* Shelf header */}
-                <div className="flex items-center gap-3 mb-3">
-                  <span className="text-sm font-black text-on-surface">{shelf.name}</span>
-                  <span className="text-[10px] font-bold text-on-surface/40 bg-on-surface/[0.06] rounded-md px-2 py-0.5">
+              <section key={shelf.id} className="bg-[#F1EAD3] dark:bg-[#181814] border border-[#E0D8BF] dark:border-white/[0.10]">
+                <div className="h-[30px] flex items-center gap-2 pl-2.5 pr-1.5 bg-[#FFEC4D] border-b-[1.5px] border-[#8F7E10]">
+                  <span className="text-[11px] font-black uppercase tracking-[0.08em] text-[#1A1A0E] truncate">{shelf.name}</span>
+                  <span className="text-[10px] font-extrabold text-[rgba(26,26,10,0.55)] whitespace-nowrap">
                     {shelfBoxes.length} {shelfBoxes.length === 1 ? 'caixa' : 'caixas'}
                   </span>
-                  <div className="ml-auto flex gap-2">
-                    <button
-                      onClick={() => { setEditingShelf(shelf); setShowAddShelf(true); }}
-                      className="w-7 h-7 rounded-lg bg-on-surface/[0.06] hover:bg-on-surface/[0.12] flex items-center justify-center text-on-surface/40 hover:text-on-surface transition-colors"
-                    >
-                      <Edit2 size={12} strokeWidth={2.2} />
+                  {shelf.description && (
+                    <span className="text-[10px] font-semibold text-[rgba(26,26,10,0.45)] truncate">· {shelf.description}</span>
+                  )}
+                  <div className="ml-auto flex gap-1">
+                    <button onClick={() => openEditShelf(shelf)} className={headBtnCls} title={legacyMode ? 'Editar / atribuir loja' : 'Editar'}>
+                      <Edit2 size={11} strokeWidth={2.5} />
                     </button>
-                    <button
-                      onClick={() => deleteShelf(shelf)}
-                      className="w-7 h-7 rounded-lg bg-on-surface/[0.06] hover:bg-red-500/10 flex items-center justify-center text-on-surface/30 hover:text-red-500 transition-colors"
-                    >
-                      <Trash2 size={12} strokeWidth={2.2} />
+                    <button onClick={() => deleteShelf(shelf)} className={cn(headBtnCls, 'hover:!text-[#D81E1E] hover:border-[#D81E1E]/35')} title="Excluir">
+                      <Trash2 size={11} strokeWidth={2.5} />
                     </button>
                   </div>
                 </div>
-
-                {/* Box cards grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2 p-2.5">
                   {shelfBoxes.map(box => (
                     <BoxCard
                       key={box.id}
                       box={box}
                       onClick={() => setDetailBox(box)}
-                      onEdit={() => { setEditingBox(box); setShowAddBox(true); }}
+                      onEdit={() => openEditBox(box)}
                       onDelete={() => deleteBox(box)}
                       onLabel={() => setLabelBox(box)}
                     />
                   ))}
-                  {/* Add caixa to this shelf */}
-                  <button
-                    onClick={() => { setEditingBox(null); setDefaultBoxShelfId(shelf.id); setShowAddBox(true); }}
-                    className="min-h-[110px] rounded-2xl border-[1.5px] border-dashed border-on-surface/[0.14] hover:border-[#D4C000] hover:bg-[#FFE500]/[0.04] transition-all flex flex-col items-center justify-center gap-2 text-on-surface/30 hover:text-on-surface/55 group"
-                  >
-                    <Plus size={20} strokeWidth={2} />
-                    <span className="text-[11px] font-bold">Nova caixa</span>
-                  </button>
+                  {!legacyMode && (
+                    <button
+                      onClick={() => openNewBox(shelf.id)}
+                      className="min-h-[92px] border-[1.5px] border-dashed border-[#CFC4A2] dark:border-white/[0.20] text-on-surface/30 hover:border-[#D4C000] hover:text-on-surface hover:bg-[#FFE500]/[0.05] flex flex-col items-center justify-center gap-1 text-[10.5px] font-extrabold uppercase tracking-[0.05em] transition-colors"
+                    >
+                      <Plus size={18} strokeWidth={2} />
+                      Nova caixa
+                    </button>
+                  )}
                 </div>
-              </div>
+              </section>
             );
           })}
 
-          {/* Unshelfed boxes */}
-          {unshelfedBoxes.length > 0 && (
-            <div>
-              <div className="flex items-center gap-3 mb-3">
-                <span className="text-sm font-black text-on-surface/50">Sem prateleira</span>
-                <span className="text-[10px] font-bold text-on-surface/30 bg-on-surface/[0.05] rounded-md px-2 py-0.5">
+          {!loading && unshelfedBoxes.length > 0 && (
+            <section className="bg-[#F1EAD3] dark:bg-[#181814] border border-[#E0D8BF] dark:border-white/[0.10]">
+              <div className="h-[30px] flex items-center gap-2 px-2.5 bg-black/[0.035] dark:bg-white/[0.03] border-b border-[#E0D8BF] dark:border-white/[0.10]">
+                <span className="text-[11px] font-black uppercase tracking-[0.08em] text-on-surface/45">Sem prateleira</span>
+                <span className="text-[10px] font-extrabold text-on-surface/30">
                   {unshelfedBoxes.length} {unshelfedBoxes.length === 1 ? 'caixa' : 'caixas'}
                 </span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2 p-2.5">
                 {unshelfedBoxes.map(box => (
                   <BoxCard
                     key={box.id}
                     box={box}
                     onClick={() => setDetailBox(box)}
-                    onEdit={() => { setEditingBox(box); setShowAddBox(true); }}
+                    onEdit={() => openEditBox(box)}
                     onDelete={() => deleteBox(box)}
                     onLabel={() => setLabelBox(box)}
                   />
                 ))}
               </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* ─── BUSCAR PRODUTO ─── */}
+      {activeView === 'buscar' && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="relative group">
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 group-focus-within:text-primary transition-colors pointer-events-none" />
+              <input
+                autoFocus
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Buscar produto por nome, EAN ou SKU…"
+                className={cn(fieldCls, 'w-80')}
+              />
+              {searchQuery && (
+                <button onClick={() => setSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface/30 hover:text-on-surface transition-colors">
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            {searchQuery.trim() && (
+              <span className={chipCls}>
+                <b className="font-black text-on-surface">{buscarResults.length}</b> {buscarResults.length === 1 ? 'produto' : 'produtos'}
+              </span>
+            )}
+          </div>
+
+          {!searchQuery.trim() ? (
+            <div className="bg-white dark:bg-[#1E1E18] px-6 py-8 border border-[#E0D8BF] dark:border-white/[0.10] text-sm text-on-surface/40 font-medium text-center">
+              Digite para encontrar em quais caixas desta loja um produto está guardado.
+            </div>
+          ) : buscarResults.length === 0 ? (
+            <div className="bg-white dark:bg-[#1E1E18] px-6 py-8 border border-[#E0D8BF] dark:border-white/[0.10] text-sm text-on-surface/40 font-medium text-center">
+              Nenhum produto encontrado.
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10] overflow-x-auto">
+              <table className="w-full min-w-[900px] table-fixed text-[13px] border-collapse [&_td]:h-10 [&_td]:px-2.5 [&_td]:whitespace-nowrap [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:border-r [&_td]:border-b [&_td]:border-[#A8A290] dark:[&_td]:border-white/20 [&_td:last-child]:border-r-0">
+                <colgroup>
+                  <col style={{ width: 44 }} /><col /><col style={{ width: 160 }} /><col style={{ width: 380 }} />
+                </colgroup>
+                <thead>
+                  <tr className="bg-[#FFEC4D]">
+                    {([['#', 'text-right'], ['Produto', ''], ['EAN / SKU', ''], ['Onde está', '']] as const).map(([l, c], i, arr) => (
+                      <th key={i} className={cn('h-8 px-2.5 text-left whitespace-nowrap text-[9px] font-black uppercase tracking-[0.10em] text-[rgba(26,26,10,0.55)]', c,
+                        i === arr.length - 1 ? 'shadow-[inset_0_-1.5px_0_#8F7E10]' : 'shadow-[inset_-1px_0_0_#B8A31F,inset_0_-1.5px_0_#8F7E10]')}>{l}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {buscarResults.map(({ product, locations }, idx) => (
+                    <tr
+                      key={product.id}
+                      className={cn(
+                        'transition-colors',
+                        idx % 2 === 0 ? 'bg-white dark:bg-[#1E1E18]' : 'bg-[#FAF7EE] dark:bg-[#1A1A15]',
+                        'hover:bg-[#FFF8D0] dark:hover:bg-[#FFE500]/[0.06]',
+                      )}
+                    >
+                      <td className="text-right font-mono text-[11px] text-on-surface/30">{idx + 1}</td>
+                      <td>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-[26px] h-[26px] shrink-0 overflow-hidden bg-on-surface/[0.05] border border-[#E0D8BF] dark:border-white/[0.10] flex items-center justify-center">
+                            {product.image
+                              ? <img src={product.image} alt="" className="w-full h-full object-cover" />
+                              : <Package size={12} className="text-on-surface/25" />}
+                          </div>
+                          <span className="font-bold text-on-surface truncate">{product.name}</span>
+                        </div>
+                      </td>
+                      <td className="font-mono text-[12px] text-on-surface/60">{product.ean || product.sku || '—'}</td>
+                      <td>
+                        {locations.length === 0 ? (
+                          <span className="inline-flex items-center h-[22px] px-[7px] border border-dashed border-[#CFC4A2] dark:border-white/[0.20] text-on-surface/30 text-[10px] font-extrabold uppercase tracking-[0.05em]">
+                            Não alocado
+                          </span>
+                        ) : (
+                          <div className="flex items-center gap-1 overflow-hidden">
+                            {locations.map(box => (
+                              <button
+                                key={box.id}
+                                onClick={() => setDetailBox(box)}
+                                className="inline-flex items-center gap-1.5 h-[22px] px-[7px] shrink-0 bg-[#FFE500] border border-[#D4C000] text-[#1A1A0E] text-[11px] font-extrabold hover:bg-[#F5DB00] transition-colors"
+                              >
+                                <span className="font-mono">{box.code}</span>
+                                {box.shelfName && <span className="text-[10px] font-bold opacity-60">· {box.shelfName}</span>}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
       )}
 
-      {/* ─── BUSCAR VIEW ─── */}
-      {view === 'buscar' && (
-        <div className="space-y-4">
-          <div className="flex items-center gap-2.5 bg-white dark:bg-[#252520] border border-on-surface/[0.12] focus-within:border-[#D4C000] rounded-2xl px-4 py-3 transition-colors max-w-xl">
-            <Search size={16} strokeWidth={2} className="text-on-surface/35 shrink-0" />
-            <input
-              autoFocus
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Buscar produto por nome, EAN ou SKU…"
-              className="flex-1 bg-transparent text-sm font-medium text-on-surface outline-none placeholder:text-on-surface/30"
-            />
-          </div>
-
-          {!searchQuery.trim() && (
-            <p className="text-sm text-on-surface/35 py-6 text-center">
-              Digite para encontrar em quais caixas um produto está armazenado.
-            </p>
-          )}
-
-          {searchQuery.trim() && buscarResults.length === 0 && (
-            <p className="text-sm text-on-surface/35 py-6 text-center">Nenhum produto encontrado.</p>
-          )}
-
-          <div className="flex flex-col gap-2 max-w-2xl">
-            {buscarResults.map(({ product, locations }) => (
-              <div key={product.id} className="flex items-center gap-3 bg-white dark:bg-[#252520] border border-on-surface/[0.07] rounded-2xl px-4 py-3 flex-wrap">
-                <div className="w-10 h-10 rounded-xl bg-on-surface/[0.06] flex items-center justify-center shrink-0 overflow-hidden">
-                  {product.image
-                    ? <img src={product.image} alt="" className="w-full h-full object-cover" />
-                    : <span className="text-lg">📦</span>}
-                </div>
-                <div className="flex-1 min-w-[140px]">
-                  <p className="text-sm font-bold text-on-surface">{product.name}</p>
-                  <p className="text-[10px] text-on-surface/40 font-mono">{product.ean || product.sku || '—'}</p>
-                </div>
-                <div className="flex flex-wrap gap-2 ml-auto">
-                  {locations.length === 0 ? (
-                    <span className="text-[11px] font-bold text-on-surface/35 bg-on-surface/[0.05] border border-on-surface/[0.08] rounded-lg px-3 py-1">
-                      Não alocado
-                    </span>
-                  ) : (
-                    locations.map(box => (
-                      <button
-                        key={box.id}
-                        onClick={() => setDetailBox(box)}
-                        className="flex items-center gap-1.5 text-[11px] font-bold text-[#1A1A0E] bg-[#FFE500] border border-[#D4C000] rounded-lg px-3 py-1 hover:bg-[#F5DB00] transition-colors"
-                      >
-                        <Package size={10} strokeWidth={2.5} />
-                        {box.code}
-                        {box.shelfName && <span className="opacity-60">· {box.shelfName}</span>}
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ─── MODALS ─── */}
+      {/* ─── MODAIS ─── */}
       <AddEditShelfModal
         isOpen={showAddShelf}
         onClose={() => setShowAddShelf(false)}
         onSaved={fetchAll}
         editing={editingShelf}
+        companyId={companyId}
+        companies={companies}
       />
       <AddEditBoxModal
         isOpen={showAddBox}
@@ -392,6 +473,8 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
         editing={editingBox}
         shelves={shelves}
         defaultShelfId={defaultBoxShelfId}
+        companyId={companyId}
+        companies={companies}
       />
       <BoxDetailModal
         isOpen={!!detailBox}
@@ -399,6 +482,7 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
         box={detailBox}
         allProducts={products}
         onContentsChanged={fetchAll}
+        onEdit={(box) => { setDetailBox(null); openEditBox(box); }}
       />
       <BoxLabelModal
         isOpen={!!labelBox}
@@ -410,7 +494,25 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
   );
 }
 
-// ─── Box Card component ────────────────────────────────────────────────────────
+// ─── Miniatura do QR no cartão ─────────────────────────────────────────────────
+function QrThumb({ code }: { code: string }) {
+  const [svg, setSvg] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toString(code, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } })
+      .then(s => { if (!cancelled) setSvg(s); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [code]);
+  return (
+    <div
+      className="w-[34px] h-[34px] shrink-0 p-[3px] bg-white border border-[#E0D8BF] dark:border-white/[0.10] [&>svg]:w-full [&>svg]:h-full"
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+}
+
+// ─── Cartão da caixa ──────────────────────────────────────────────────────────
 interface BoxCardProps {
   box: StorageBox;
   onClick: () => void;
@@ -420,44 +522,37 @@ interface BoxCardProps {
 }
 
 function BoxCard({ box, onClick, onEdit, onDelete, onLabel }: BoxCardProps) {
+  const count = box.productCount ?? 0;
   return (
     <div
       onClick={onClick}
-      className="group relative bg-white dark:bg-[#252520] border-[1.5px] border-on-surface/[0.08] hover:border-[#D4C000] hover:shadow-[0_4px_20px_rgba(0,0,0,0.10),0_0_0_1px_#FFE500] dark:hover:shadow-[0_4px_20px_rgba(0,0,0,0.35),0_0_0_1px_#FFE500] rounded-2xl p-4 cursor-pointer transition-all hover:-translate-y-0.5 shadow-sm flex flex-col gap-2 min-h-[110px]"
+      className="group flex flex-col bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10] cursor-pointer hover:border-[#D4C000] hover:shadow-[inset_0_0_0_1px_#FFE500] transition-[border-color,box-shadow] duration-[130ms]"
     >
-      {/* Actions — appear on hover */}
-      <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
-        <button
-          onClick={onEdit}
-          className="w-6 h-6 rounded-lg bg-on-surface/[0.07] hover:bg-on-surface/[0.14] flex items-center justify-center text-on-surface/40 hover:text-on-surface transition-colors"
-        >
-          <Edit2 size={10} strokeWidth={2.2} />
-        </button>
-        <button
-          onClick={onDelete}
-          className="w-6 h-6 rounded-lg bg-on-surface/[0.07] hover:bg-red-500/15 flex items-center justify-center text-on-surface/30 hover:text-red-500 transition-colors"
-        >
-          <Trash2 size={10} strokeWidth={2.2} />
-        </button>
+      <div className="flex items-start gap-2 px-2.5 pt-2.5 pb-2">
+        <QrThumb code={box.code} />
+        <div className="min-w-0">
+          <p className="font-mono text-[17px] font-medium text-on-surface leading-tight truncate">{box.code}</p>
+          <p className="text-[10.5px] font-semibold text-on-surface/45 truncate mt-0.5">{box.description || ' '}</p>
+        </div>
       </div>
-
-      <p className="font-mono text-xl font-black text-on-surface leading-none pr-14">{box.code}</p>
-      {box.shelfName && (
-        <p className="text-[10px] font-semibold text-on-surface/35">{box.shelfName}</p>
-      )}
-
-      <div className="flex items-center justify-between mt-auto">
-        <span className="flex items-center gap-1.5 text-[10px] font-bold text-on-surface/45 bg-on-surface/[0.06] rounded-full px-2.5 py-1">
-          <Package size={9} strokeWidth={2.5} />
-          {box.productCount ?? 0} produto{(box.productCount ?? 0) !== 1 ? 's' : ''}
+      <div className="mt-auto h-8 flex items-center gap-1 pl-2.5 pr-1.5 border-t border-[#E0D8BF] dark:border-white/[0.10] bg-black/[0.035] dark:bg-white/[0.03]">
+        <span className={cn(
+          'text-[9px] font-black uppercase tracking-[0.05em] px-[5px] leading-4 border border-current whitespace-nowrap',
+          count > 0 ? 'text-[#0A7A55] dark:text-[#34D399]' : 'text-on-surface/30',
+        )}>
+          {count} {count === 1 ? 'produto' : 'produtos'}
         </span>
-        <button
-          onClick={(e) => { e.stopPropagation(); onLabel(); }}
-          className="w-7 h-7 rounded-lg bg-on-surface/[0.05] hover:bg-[#FFE500] flex items-center justify-center text-on-surface/35 hover:text-[#1A1A0E] transition-colors"
-          title="Imprimir etiqueta"
-        >
-          <Printer size={12} strokeWidth={2} />
-        </button>
+        <div className="ml-auto flex gap-[3px] opacity-0 group-hover:opacity-100 transition-opacity duration-[130ms]" onClick={e => e.stopPropagation()}>
+          <button onClick={onLabel} className={cn(smallBtnCls, 'hover:!bg-[#FFE500] hover:!border-[#D4C000] hover:!text-[#1A1A0E]')} title="Imprimir etiqueta">
+            <Printer size={11} strokeWidth={2.2} />
+          </button>
+          <button onClick={onEdit} className={smallBtnCls} title="Editar">
+            <Edit2 size={11} strokeWidth={2.2} />
+          </button>
+          <button onClick={onDelete} className={smallDelCls} title="Excluir">
+            <Trash2 size={11} strokeWidth={2.2} />
+          </button>
+        </div>
       </div>
     </div>
   );

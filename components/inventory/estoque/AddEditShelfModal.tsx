@@ -5,39 +5,57 @@ import { motion, AnimatePresence } from 'motion/react';
 import { LayoutList, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
+import type { ScopeCompany } from '@/lib/company-scope';
+import {
+  modalBackdropCls, modalCls, barCls, barChipCls, barTitleCls, barSubtitleCls, closeBtnCls,
+  labelCls, inputCls, footerCls, btnCls, btnPrimaryCls,
+} from '../labelUi';
 
-export type Shelf = { id: string; name: string; description?: string | null };
+export type Shelf = { id: string; name: string; description?: string | null; companyId: string | null };
 
 interface AddEditShelfModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSaved: () => void;
   editing?: Shelf | null;
+  /** Loja selecionada em "Visualizar dados de" — onde a prateleira nova é criada. */
+  companyId: string | null;
+  /** Lista de lojas: só usada para atribuir loja a uma prateleira antiga ("Sem loja"). */
+  companies: ScopeCompany[];
 }
 
-export function AddEditShelfModal({ isOpen, onClose, onSaved, editing }: AddEditShelfModalProps) {
+export function AddEditShelfModal({ isOpen, onClose, onSaved, editing, companyId, companies }: AddEditShelfModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [assignCompany, setAssignCompany] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const isLegacy = !!editing && !editing.companyId;
 
   useEffect(() => {
     if (isOpen) {
       setName(editing?.name ?? '');
       setDescription(editing?.description ?? '');
+      setAssignCompany('');
       setError('');
     }
   }, [isOpen, editing]);
 
   const handleSave = async () => {
     if (!name.trim()) { setError('Nome obrigatório.'); return; }
+    if (!editing && !companyId) { setError('Selecione uma loja em "Visualizar dados de".'); return; }
     setSaving(true);
     try {
-      if (editing) {
-        await supabase.from('shelves').update({ name: name.trim(), description: description.trim() || null, updated_at: new Date().toISOString() }).eq('id', editing.id);
-      } else {
-        await supabase.from('shelves').insert([{ name: name.trim(), description: description.trim() || null }]);
-      }
+      const base = { name: name.trim(), description: description.trim() || null };
+      const { error: dbError } = editing
+        ? await supabase.from('shelves').update({
+            ...base,
+            ...(isLegacy && assignCompany ? { company_id: assignCompany } : {}),
+            updated_at: new Date().toISOString(),
+          }).eq('id', editing.id)
+        : await supabase.from('shelves').insert([{ ...base, company_id: companyId }]);
+      if (dbError) { setError('Não foi possível salvar.'); return; }
       onSaved();
       onClose();
     } finally {
@@ -51,74 +69,67 @@ export function AddEditShelfModal({ isOpen, onClose, onSaved, editing }: AddEdit
         <motion.div
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
         >
+          <div className={modalBackdropCls} onClick={onClose} />
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-            className="w-full max-w-sm bg-[#FDFAF0] dark:bg-[#1E1E18] rounded-3xl overflow-hidden shadow-2xl border border-on-surface/[0.06]"
+            initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            className={cn(modalCls, 'max-w-sm')}
           >
-            {/* Header */}
-            <div className="bg-[#FFE500] border-b border-[#D4C000] px-5 py-4 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-black/[0.09] flex items-center justify-center shrink-0">
-                <LayoutList size={16} strokeWidth={2.5} color="#1A1A0E" />
+            <div className={barCls}>
+              <div className={barChipCls}><LayoutList size={15} strokeWidth={2.5} /></div>
+              <div className="flex-1 min-w-0">
+                <p className={barTitleCls}>{editing ? 'Editar prateleira' : 'Nova prateleira'}</p>
+                {isLegacy && <p className={barSubtitleCls}>Sem loja</p>}
               </div>
-              <div className="flex-1">
-                <p className="text-[9px] font-black uppercase tracking-[0.14em] text-[#1A1A0E]/50 mb-0.5">
-                  {editing ? 'Editar' : 'Nova'}
-                </p>
-                <p className="text-base font-black text-[#1A1A0E]">Prateleira</p>
-              </div>
-              <button
-                onClick={onClose}
-                className="w-7 h-7 rounded-[9px] bg-black/[0.08] border border-black/[0.10] flex items-center justify-center text-[#1A1A0E]/40 hover:bg-red-500/10 hover:text-red-600 transition-colors"
-              >
-                <X size={13} strokeWidth={2.5} />
-              </button>
+              <button onClick={onClose} className={closeBtnCls}><X size={14} strokeWidth={2.5} /></button>
             </div>
 
-            {/* Body */}
-            <div className="p-5 flex flex-col gap-4">
+            <div className="p-3.5 flex flex-col gap-3">
               <div>
-                <label className="text-[10px] font-black uppercase tracking-[0.10em] text-on-surface/40 block mb-1.5">Nome da Prateleira *</label>
+                <label className={labelCls}>Nome da prateleira *</label>
                 <input
                   autoFocus
                   value={name}
                   onChange={e => { setName(e.target.value); setError(''); }}
                   onKeyDown={e => e.key === 'Enter' && handleSave()}
                   placeholder="Ex: Prateleira A"
-                  className={cn(
-                    'w-full rounded-xl border px-3.5 py-2.5 text-sm font-semibold bg-white dark:bg-[#252520] text-on-surface outline-none transition-colors placeholder:text-on-surface/30',
-                    error ? 'border-red-400' : 'border-on-surface/[0.12] focus:border-[#D4C000]'
-                  )}
+                  className={cn(inputCls, error && '!border-[#D81E1E]')}
                 />
-                {error && <p className="text-xs text-red-500 mt-1 font-semibold">{error}</p>}
               </div>
               <div>
-                <label className="text-[10px] font-black uppercase tracking-[0.10em] text-on-surface/40 block mb-1.5">Descrição (opcional)</label>
+                <label className={labelCls}>Descrição (opcional)</label>
                 <input
                   value={description}
                   onChange={e => setDescription(e.target.value)}
                   placeholder="Ex: Materiais de escritório"
-                  className="w-full rounded-xl border border-on-surface/[0.12] focus:border-[#D4C000] px-3.5 py-2.5 text-sm font-semibold bg-white dark:bg-[#252520] text-on-surface outline-none transition-colors placeholder:text-on-surface/30"
+                  className={inputCls}
                 />
               </div>
+              {isLegacy && (
+                <div>
+                  <label className={labelCls}>Loja</label>
+                  <select
+                    value={assignCompany}
+                    onChange={e => setAssignCompany(e.target.value)}
+                    className={cn(inputCls, 'cursor-pointer', !assignCompany && 'text-on-surface/40')}
+                  >
+                    <option value="">Sem loja</option>
+                    {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia}</option>)}
+                  </select>
+                  <p className="text-[10.5px] font-semibold text-on-surface/40 mt-1">
+                    As caixas desta prateleira e o bloco na planta vão para a loja escolhida.
+                  </p>
+                </div>
+              )}
+              {error && <p className="text-[11px] font-bold text-[#D81E1E]">{error}</p>}
             </div>
 
-            {/* Footer */}
-            <div className="px-5 py-4 bg-[#FFF7B0] dark:bg-[#252520] border-t border-[#DDD000] dark:border-on-surface/[0.06] flex gap-2">
-              <button onClick={onClose} className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-on-surface/[0.08] text-on-surface/55 hover:bg-on-surface/[0.12] transition-colors">
-                Cancelar
-              </button>
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                className="flex-1 py-2.5 rounded-xl text-sm font-black bg-[#1A1A0E] text-[#FFE500] hover:bg-[#2A2A1E] transition-colors disabled:opacity-50"
-              >
-                {saving ? 'Salvando…' : editing ? 'Salvar' : 'Criar Prateleira'}
+            <div className={footerCls}>
+              <button onClick={onClose} className={btnCls}>Cancelar</button>
+              <button onClick={handleSave} disabled={saving} className={cn(btnPrimaryCls, 'flex-1')}>
+                {saving ? 'Salvando…' : editing ? 'Salvar' : 'Criar prateleira'}
               </button>
             </div>
           </motion.div>
