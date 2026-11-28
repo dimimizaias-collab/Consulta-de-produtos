@@ -23,9 +23,9 @@ export function BoxLabelModal({ isOpen, onClose, boxCode, shelfName }: BoxLabelM
           width: 2,
           height: 56,
           displayValue: false,
-          margin: 0,
-          background: 'transparent',
-          lineColor: '#1A1A0E',
+          margin: 10,
+          background: '#ffffff',
+          lineColor: '#000000',
         });
       } catch {
         // ignore invalid barcode chars
@@ -33,23 +33,61 @@ export function BoxLabelModal({ isOpen, onClose, boxCode, shelfName }: BoxLabelM
     }
   }, [isOpen, boxCode]);
 
+  // Barcode de impressão: preto puro, cada barra com largura em mm múltipla do
+  // ponto da térmica (0,125 mm a 203 dpi) e zona de silêncio — sem isso as
+  // barras saem com larguras desiguais/sem margem e a leitora não decodifica.
+  const buildPrintBarcode = (): string | null => {
+    const MODULE_MM = 0.375; // 3 pontos a 203 dpi
+    const HEIGHT_MM = 15;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    try {
+      JsBarcode(svg, boxCode, {
+        format: 'CODE128',
+        width: 1,
+        height: 100,
+        displayValue: false,
+        margin: 0,
+        background: '#ffffff',
+        lineColor: '#000000',
+      });
+    } catch {
+      return null;
+    }
+    const modules = parseFloat(svg.getAttribute('width') || '0');
+    if (!modules) return null;
+    svg.setAttribute('viewBox', `0 0 ${modules} 100`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    svg.setAttribute('width', `${(modules * MODULE_MM).toFixed(3)}mm`);
+    svg.setAttribute('height', `${HEIGHT_MM}mm`);
+    return svg.outerHTML;
+  };
+
+  const escapeHtml = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
   const handlePrint = () => {
-    const printContents = document.getElementById('label-print-area')?.innerHTML;
-    if (!printContents) return;
+    const barcode = buildPrintBarcode();
+    if (!barcode) return;
     const win = window.open('', '_blank', 'width=400,height=300');
     if (!win) return;
     win.document.write(`
-      <html><head><title>Etiqueta ${boxCode}</title>
-      <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@700;900&family=DM+Mono:wght@700&display=swap" rel="stylesheet">
+      <html><head><title>Etiqueta ${escapeHtml(boxCode)}</title>
       <style>
+        @page { margin: 0; }
         * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #fff; font-family: 'DM Sans', sans-serif; }
-        .label { text-align: center; padding: 24px; }
-        .code { font-family: 'DM Mono', monospace; font-size: 28px; font-weight: 700; color: #1A1A0E; letter-spacing: 0.04em; margin-bottom: 12px; }
-        svg { display: block; margin: 0 auto 12px; }
-        .shelf { font-size: 11px; font-weight: 700; color: rgba(26,26,10,0.45); text-transform: uppercase; letter-spacing: 0.10em; }
+        body { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #fff; font-family: Arial, Helvetica, sans-serif; color: #000; }
+        .label { text-align: center; padding: 3mm 0; }
+        .code { font-family: 'Courier New', monospace; font-size: 22px; font-weight: 700; letter-spacing: 0.04em; margin-bottom: 2mm; }
+        .bc { display: inline-block; background: #fff; padding: 1mm 4mm; margin-bottom: 2mm; }
+        .bc svg { display: block; }
+        .shelf { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.10em; }
       </style></head>
-      <body><div class="label">${printContents}</div></body></html>
+      <body><div class="label">
+        <p class="code">${escapeHtml(boxCode)}</p>
+        <div class="bc">${barcode}</div>
+        ${shelfName ? `<p class="shelf">${escapeHtml(shelfName)}</p>` : ''}
+      </div></body></html>
     `);
     win.document.close();
     win.focus();
