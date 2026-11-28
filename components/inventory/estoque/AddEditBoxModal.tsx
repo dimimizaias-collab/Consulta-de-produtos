@@ -17,6 +17,8 @@ export type StorageBox = {
   code: string;
   shelfId: string | null;
   companyId: string | null;
+  /** Número EAN-8 do código de barras da etiqueta (gerado pelo banco). */
+  scanCode?: string | null;
   description?: string | null;
   productCount?: number;
   shelfName?: string;

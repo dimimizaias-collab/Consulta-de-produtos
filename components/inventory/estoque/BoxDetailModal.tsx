@@ -136,6 +136,7 @@ export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsCh
         isOpen={showLabel}
         onClose={() => setShowLabel(false)}
         boxCode={box?.code ?? ''}
+        scanCode={box?.scanCode}
         shelfName={box?.shelfName}
       />
       <ManageBoxContentsModal

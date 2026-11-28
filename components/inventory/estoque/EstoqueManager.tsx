@@ -1,9 +1,8 @@
 'use client';
 
 import { useState, useEffect, useRef, useMemo } from 'react';
-import QRCode from 'qrcode';
 import {
-  ScanLine, Plus, Edit2, Trash2, Printer, Package, Search, LayoutGrid, Map, X, Building2, Loader2, AlertTriangle,
+  ScanLine, Plus, Edit2, Trash2, Printer, Package, Search, LayoutGrid, Map, X, Building2, Loader2, AlertTriangle, Barcode,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
@@ -84,7 +83,7 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
     for (const s of shelvesData ?? []) shelfMap[s.id] = s.name;
 
     const mappedBoxes: StorageBox[] = (boxesData ?? []).map((b: any) => ({
-      id: b.id, code: b.code, shelfId: b.shelf_id, companyId: b.company_id ?? null, description: b.description,
+      id: b.id, code: b.code, shelfId: b.shelf_id, companyId: b.company_id ?? null, scanCode: b.scan_code ?? null, description: b.description,
       productCount: counts[b.id] ?? 0,
       shelfName: b.shelf_id ? shelfMap[b.shelf_id] : undefined,
     }));
@@ -108,14 +107,46 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
     fetchAll();
   }, [companyId, legacyMode, blocked]);
 
+  // Aceita o número do código de barras (EAN-8) ou o código da caixa digitado.
+  const lookupScan = (raw: string) => {
+    const code = raw.trim().toUpperCase();
+    if (!code) return;
+    const found = boxes.find(b => b.scanCode === code || b.code === code);
+    if (found) { setDetailBox(found); setScanInput(''); setScanError(''); }
+    else { setScanInput(code); setScanError(`Caixa ${code} não encontrada ${companyId ? 'nesta loja' : 'entre as sem loja'}.`); }
+  };
+
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
-    const code = scanInput.trim().toUpperCase();
-    if (!code) return;
-    const found = boxes.find(b => b.code === code);
-    if (found) { setDetailBox(found); setScanInput(''); setScanError(''); }
-    else setScanError(`Caixa ${code} não encontrada ${companyId ? 'nesta loja' : 'entre as sem loja'}.`);
+    lookupScan(scanInput);
   };
+
+  // A leitora "digita" o código e aperta Enter. Se nenhum campo estiver com o cursor,
+  // capturamos a rajada de teclas aqui para a leitura não se perder.
+  const lookupRef = useRef(lookupScan);
+  lookupRef.current = lookupScan;
+  const modalOpen = showAddShelf || showAddBox || !!detailBox || !!labelBox;
+  useEffect(() => {
+    if (blocked || modalOpen) return;
+    let buffer = '';
+    let last = 0;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const now = Date.now();
+      if (now - last > 80) buffer = '';
+      last = now;
+      if (e.key === 'Enter') {
+        if (buffer.length >= 4) { e.preventDefault(); lookupRef.current(buffer); }
+        buffer = '';
+      } else if (e.key.length === 1) {
+        buffer += e.key;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [blocked, modalOpen]);
 
   const deleteShelf = async (shelf: Shelf) => {
     if (!window.confirm(`Excluir a prateleira "${shelf.name}"? As caixas dela ficam sem prateleira.`)) return;
@@ -195,7 +226,7 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
             ref={scanRef}
             value={scanInput}
             onChange={e => { setScanInput(e.target.value.toUpperCase()); setScanError(''); }}
-            placeholder="Escaneie o QR ou digite o código da caixa…"
+            placeholder="Escaneie a etiqueta ou digite o código da caixa…"
             className={cn(fieldCls, 'w-80 font-mono', scanError && '!border-[#D81E1E]')}
           />
           {scanInput && (
@@ -488,27 +519,10 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
         isOpen={!!labelBox}
         onClose={() => setLabelBox(null)}
         boxCode={labelBox?.code ?? ''}
+        scanCode={labelBox?.scanCode}
         shelfName={labelBox?.shelfName}
       />
     </div>
-  );
-}
-
-// ─── Miniatura do QR no cartão ─────────────────────────────────────────────────
-function QrThumb({ code }: { code: string }) {
-  const [svg, setSvg] = useState('');
-  useEffect(() => {
-    let cancelled = false;
-    QRCode.toString(code, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } })
-      .then(s => { if (!cancelled) setSvg(s); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [code]);
-  return (
-    <div
-      className="w-[34px] h-[34px] shrink-0 p-[3px] bg-white border border-[#E0D8BF] dark:border-white/[0.10] [&>svg]:w-full [&>svg]:h-full"
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
   );
 }
 
@@ -529,11 +543,15 @@ function BoxCard({ box, onClick, onEdit, onDelete, onLabel }: BoxCardProps) {
       className="group flex flex-col bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10] cursor-pointer hover:border-[#D4C000] hover:shadow-[inset_0_0_0_1px_#FFE500] transition-[border-color,box-shadow] duration-[130ms]"
     >
       <div className="flex items-start gap-2 px-2.5 pt-2.5 pb-2">
-        <QrThumb code={box.code} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="font-mono text-[17px] font-medium text-on-surface leading-tight truncate">{box.code}</p>
           <p className="text-[10.5px] font-semibold text-on-surface/45 truncate mt-0.5">{box.description || ' '}</p>
         </div>
+        {box.scanCode && (
+          <span className="shrink-0 flex items-center gap-1 h-5 px-1.5 border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] font-mono text-[10px] text-on-surface/50" title="Número do código de barras da etiqueta">
+            <Barcode size={11} className="opacity-70" />{box.scanCode}
+          </span>
+        )}
       </div>
       <div className="mt-auto h-8 flex items-center gap-1 pl-2.5 pr-1.5 border-t border-[#E0D8BF] dark:border-white/[0.10] bg-black/[0.035] dark:bg-white/[0.03]">
         <span className={cn(
