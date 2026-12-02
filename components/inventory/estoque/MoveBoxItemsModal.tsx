@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowLeftRight, ArrowDownToLine, ArrowUpFromLine, X, Search, Plus, Minus, Package, CheckCircle2 } from 'lucide-react';
+import { ArrowLeftRight, ArrowDownToLine, ArrowUpFromLine, X, Search, Plus, Minus, Package, CheckCircle2, PackagePlus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import { type StorageBox } from './AddEditBoxModal';
@@ -32,7 +32,29 @@ interface MoveBoxItemsModalProps {
   contents: BoxContent[];
   initialType?: MoveType;
   initialProductId?: string | null;
+  /** Avisa quem guarda a lista de produtos que um produto foi cadastrado aqui. */
+  onProductCreated?: (product: any) => void;
 }
+
+/** Produto recém-inserido no formato da lista do app (mesmo mapeamento do fetchProducts). */
+const mapNewProduct = (p: any) => ({
+  ...p,
+  ean: p.ean || '',
+  extraEans: [],
+  motherEans: [],
+  allEans: p.ean ? [p.ean] : [],
+  category: p.category || 'Geral',
+  subcategory: p.subcategory || 'Geral',
+  brand: p.brand || 'Geral',
+  isFeatured: p.is_featured,
+  isSide: p.is_side,
+  isLow: p.is_low,
+  internalCode: p.internal_code,
+  createdAt: p.created_at,
+  updatedAt: p.updated_at,
+});
+
+const looksLikeEan = (q: string) => /^\d{8,14}$/.test(q);
 
 const thumb = (p: any) => (
   <div className="w-8 h-8 shrink-0 overflow-hidden bg-on-surface/[0.06] border border-[#E0D8BF] dark:border-white/[0.10] flex items-center justify-center">
@@ -40,7 +62,7 @@ const thumb = (p: any) => (
   </div>
 );
 
-export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, contents, initialType = 'entrada', initialProductId }: MoveBoxItemsModalProps) {
+export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, contents, initialType = 'entrada', initialProductId, onProductCreated }: MoveBoxItemsModalProps) {
   const [type, setType] = useState<MoveType>(initialType);
   const [product, setProduct] = useState<any>(null);
   const [search, setSearch] = useState('');
@@ -49,6 +71,12 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  // Cadastro rápido de produto (só na entrada).
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newEan, setNewEan] = useState('');
+  const [newSku, setNewSku] = useState('');
+  const newNameRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const qtyRef = useRef<HTMLInputElement>(null);
 
@@ -57,6 +85,7 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
     setType(initialType);
     setProduct(initialProductId ? allProducts.find(p => p.id === initialProductId) ?? null : null);
     setSearch(''); setQty('1'); setNote(''); setError(''); setSuccess('');
+    setCreating(false); setNewName(''); setNewEan(''); setNewSku('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialType, initialProductId]);
 
@@ -80,7 +109,33 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
       .slice(0, 8);
   }, [search, pool, type]);
 
+  const eanTaken = useMemo(() => {
+    const e = newEan.trim();
+    if (!creating || !e) return null;
+    return allProducts.find(p => p.ean === e || p.allEans?.includes(e)) ?? null;
+  }, [creating, newEan, allProducts]);
+  const skuTaken = useMemo(() => {
+    const k = newSku.trim().toLowerCase();
+    if (!creating || !k) return null;
+    return allProducts.find(p => p.sku?.toLowerCase() === k) ?? null;
+  }, [creating, newSku, allProducts]);
+
+  const startCreate = () => {
+    const q = search.trim();
+    setNewEan(looksLikeEan(q) ? q : '');
+    setNewName(looksLikeEan(q) ? '' : q);
+    setNewSku('');
+    setCreating(true); setProduct(null); setError(''); setSuccess('');
+    setTimeout(() => newNameRef.current?.focus(), 0);
+  };
+
+  const cancelCreate = () => {
+    setCreating(false);
+    setTimeout(() => searchRef.current?.focus(), 0);
+  };
+
   const pick = (p: any) => {
+    setCreating(false);
     setProduct(p); setSearch(''); setError(''); setSuccess('');
     setTimeout(() => qtyRef.current?.select(), 0);
   };
@@ -93,23 +148,71 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
     else if (results.length === 1) pick(results[0]);
     else if (type === 'retirada' && allProducts.some(p => p.ean?.toLowerCase() === q))
       setError('Esse produto não está nesta caixa.');
+    else if (type === 'entrada' && results.length === 0) startCreate();
   };
 
   const switchType = (t: MoveType) => {
     setType(t); setError(''); setSuccess('');
+    if (t === 'retirada') setCreating(false);
     if (t === 'retirada' && product && inBox(product.id) === 0) setProduct(null);
   };
 
+  const createProduct = async (): Promise<any | null> => {
+    const name = newName.trim();
+    const ean = newEan.trim();
+    const sku = newSku.trim();
+    const { data, error: insError } = await supabase
+      .from('products')
+      .insert([{
+        name,
+        ean,
+        sku: sku || null,
+        internal_code: sku || null,
+        image: '',
+        status: 'Estoque',
+        count: 0,
+        price: 0,
+        location: 'Não atribuído',
+        category: 'Geral',
+        subcategory: 'Geral',
+        brand: 'Geral',
+        is_featured: false,
+        is_side: false,
+        is_low: true,
+      }])
+      .select()
+      .single();
+    if (insError || !data) {
+      setError('Não foi possível cadastrar o produto.');
+      return null;
+    }
+    const created = mapNewProduct(data);
+    onProductCreated?.(created);
+    return created;
+  };
+
   const handleSave = async () => {
-    if (!box || !product) { setError('Escolha um produto.'); return; }
+    if (!box) return;
+    if (creating) {
+      if (!newName.trim()) { setError('Informe o nome do produto.'); newNameRef.current?.focus(); return; }
+      if (eanTaken) { setError(`EAN já cadastrado em "${eanTaken.name}".`); return; }
+      if (skuTaken) { setError(`SKU já cadastrado em "${skuTaken.name}".`); return; }
+    } else if (!product) { setError('Escolha um produto.'); return; }
     if (qtyNum <= 0) { setError('Informe uma quantidade maior que zero.'); return; }
     if (overdraw) { setError(`A caixa tem só ${current} unidade(s) deste produto.`); return; }
     setSaving(true); setError('');
     try {
+      let target = product;
+      if (creating) {
+        target = await createProduct();
+        if (!target) return;
+        // A partir daqui o produto já existe: se a entrada falhar, ele fica selecionado para tentar de novo.
+        setCreating(false); setProduct(target);
+      }
       const actor = await getCurrentActor();
       const { error: rpcError } = await supabase.rpc('box_move', {
         p_box_id: box.id,
-        p_product_id: product.id,
+        p_product_id: target.id,
         p_type: type,
         p_quantity: qtyNum,
         p_note: note.trim() || null,
@@ -123,7 +226,7 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
         onMoved();
         return;
       }
-      setSuccess(`${type === 'entrada' ? 'Entrada' : 'Retirada'} de ${qtyNum} × ${product.name} registrada.`);
+      setSuccess(`${creating ? 'Produto cadastrado e entrada' : type === 'entrada' ? 'Entrada' : 'Retirada'} de ${qtyNum} × ${target.name} registrada.`);
       setProduct(null); setQty('1'); setNote('');
       onMoved();
       setTimeout(() => searchRef.current?.focus(), 0);
@@ -169,7 +272,57 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
 
               <div>
                 <label className={labelCls}>Produto *</label>
-                {product ? (
+                {creating ? (
+                  <div className={cn(highlightBoxCls, 'p-3 flex flex-col gap-2.5')}>
+                    <div className="flex items-center gap-2">
+                      <PackagePlus size={14} strokeWidth={2.5} className="text-[#D81E1E]" />
+                      <p className="flex-1 text-[11px] font-black uppercase tracking-[0.06em] text-on-surface">Novo produto</p>
+                      <button onClick={cancelCreate} className={iconBtnCls} title="Voltar à busca"><X size={11} strokeWidth={2.5} /></button>
+                    </div>
+                    <div>
+                      <label className={labelCls}>Nome *</label>
+                      <input
+                        ref={newNameRef}
+                        value={newName}
+                        onChange={e => { setNewName(e.target.value); setError(''); }}
+                        onKeyDown={e => e.key === 'Enter' && qtyRef.current?.select()}
+                        placeholder="Ex: Suporte filtro papel Unilar"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className={labelCls}>EAN</label>
+                        <input
+                          value={newEan}
+                          onChange={e => { setNewEan(e.target.value.replace(/\s/g, '')); setError(''); }}
+                          inputMode="numeric"
+                          placeholder="Código de barras"
+                          className={cn(inputCls, 'font-mono', eanTaken && '!border-[#D81E1E]')}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>SKU</label>
+                        <input
+                          value={newSku}
+                          onChange={e => { setNewSku(e.target.value); setError(''); }}
+                          placeholder="Opcional"
+                          className={cn(inputCls, 'font-mono', skuTaken && '!border-[#D81E1E]')}
+                        />
+                      </div>
+                    </div>
+                    {(eanTaken || skuTaken) ? (
+                      <p className="text-[10.5px] font-bold text-[#D81E1E]">
+                        Já cadastrado: {(eanTaken ?? skuTaken).name}.{' '}
+                        <button onClick={() => pick(eanTaken ?? skuTaken)} className="underline font-black">Usar este produto</button>
+                      </p>
+                    ) : (
+                      <p className="text-[10.5px] font-semibold text-on-surface/45">
+                        Entra no cadastro geral com categoria Geral, sem preço e sem estoque — complete depois em Editar Produto.
+                      </p>
+                    )}
+                  </div>
+                ) : product ? (
                   <div className="h-12 flex items-center gap-2.5 px-2.5 bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10]">
                     {thumb(product)}
                     <div className="flex-1 min-w-0">
@@ -193,7 +346,7 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
                       placeholder={isEntrada ? 'Nome, EAN ou SKU (ou bipe o código)…' : 'Buscar produto da caixa…'}
                       className={cn(inputCls, 'pl-8')}
                     />
-                    {results.length > 0 && (
+                    {(results.length > 0 || (isEntrada && search.trim())) && (
                       <div className="absolute top-[calc(100%+4px)] left-0 right-0 z-10 max-h-[300px] overflow-y-auto bg-white dark:bg-[#2E2E28] border border-[#E0D8BF] dark:border-white/[0.10] shadow-xl">
                         {results.map((p: any, i: number) => (
                           <button
@@ -214,7 +367,31 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
                             )}
                           </button>
                         ))}
+                        {isEntrada && search.trim() && (
+                          <button
+                            onClick={startCreate}
+                            className={cn(
+                              'w-full h-11 flex items-center gap-2.5 px-2.5 text-left bg-[#FFF8D0]/60 dark:bg-[#FFE500]/[0.04] hover:bg-[#FFF8D0] dark:hover:bg-[#FFE500]/[0.08] transition-colors',
+                              results.length > 0 && 'border-t border-[#E0D8BF] dark:border-white/[0.08]',
+                            )}
+                          >
+                            <div className="w-8 h-8 shrink-0 flex items-center justify-center bg-[#D81E1E]/[0.08] border border-[#D81E1E]/25 text-[#D81E1E]">
+                              <PackagePlus size={14} strokeWidth={2.5} />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[12px] font-black text-[#D81E1E]">Cadastrar novo produto</p>
+                              <p className="text-[10px] font-semibold text-on-surface/45 truncate">
+                                {results.length === 0 ? 'Nada encontrado para ' : ''}“{search.trim()}”
+                              </p>
+                            </div>
+                          </button>
+                        )}
                       </div>
+                    )}
+                    {isEntrada && !search.trim() && (
+                      <button onClick={startCreate} className="mt-1 text-[10.5px] font-black text-[#D81E1E] hover:underline">
+                        Produto não existe no sistema? Cadastrar novo
+                      </button>
                     )}
                     {!isEntrada && contents.length === 0 && (
                       <p className="text-[10.5px] font-semibold text-on-surface/40 mt-1">A caixa está vazia — não há o que retirar.</p>
@@ -275,11 +452,11 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
               <button onClick={onClose} className={btnCls}>Concluído</button>
               <button
                 onClick={handleSave}
-                disabled={saving || !product || qtyNum <= 0 || overdraw}
+                disabled={saving || (!product && !creating) || qtyNum <= 0 || overdraw || (creating && (!newName.trim() || !!eanTaken || !!skuTaken))}
                 className={cn(btnPrimaryCls, 'flex-1')}
               >
                 {isEntrada ? <ArrowDownToLine size={14} strokeWidth={2.5} /> : <ArrowUpFromLine size={14} strokeWidth={2.5} />}
-                {saving ? 'Registrando…' : isEntrada ? 'Registrar entrada' : 'Registrar retirada'}
+                {saving ? 'Registrando…' : creating ? 'Cadastrar e dar entrada' : isEntrada ? 'Registrar entrada' : 'Registrar retirada'}
               </button>
             </div>
           </motion.div>

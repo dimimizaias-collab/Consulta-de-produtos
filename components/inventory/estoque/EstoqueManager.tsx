@@ -28,7 +28,15 @@ const smallBtnCls = 'w-6 h-6 flex items-center justify-center border border-[#E0
 const smallDelCls = 'w-6 h-6 flex items-center justify-center border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-on-surface/50 hover:text-[#D81E1E] hover:border-[#D81E1E]/35 hover:bg-[#D81E1E]/[0.06] active:scale-[0.94] transition-all';
 const headBtnCls = 'w-[22px] h-[22px] flex items-center justify-center border border-black/[0.18] bg-white/55 text-[#1A1A0E]/60 hover:bg-white hover:text-[#1A1A0E] transition-colors';
 
-export function EstoqueManager({ products }: EstoqueManagerProps) {
+export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) {
+  // Produtos cadastrados pelo Estoque (entrada em caixa) entram aqui na hora; a lista
+  // geral do app só os traz no próximo carregamento.
+  const [createdProducts, setCreatedProducts] = useState<any[]>([]);
+  const products = useMemo(() => {
+    const ids = new Set(baseProducts.map(p => p.id));
+    const extra = createdProducts.filter(p => !ids.has(p.id));
+    return extra.length ? [...extra, ...baseProducts] : baseProducts;
+  }, [baseProducts, createdProducts]);
   const { scope, company, companies, isAdmin } = useCompanyScope();
   // O Estoque é separado por loja: segue a loja escolhida em "Visualizar dados de".
   // Em "Todas" o admin vê só o que ainda está "Sem loja", para atribuir uma loja.
@@ -514,6 +522,7 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
         box={detailBox}
         allProducts={products}
         onContentsChanged={fetchAll}
+        onProductCreated={(p) => setCreatedProducts(prev => [p, ...prev])}
         onEdit={(box) => { setDetailBox(null); openEditBox(box); }}
       />
       <BoxLabelModal

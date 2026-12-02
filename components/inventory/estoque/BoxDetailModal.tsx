@@ -37,6 +37,8 @@ interface BoxDetailModalProps {
   allProducts: any[];
   onContentsChanged: () => void;
   onEdit?: (box: StorageBox) => void;
+  /** Produto cadastrado pelo módulo de entrada (ainda fora da lista geral). */
+  onProductCreated?: (product: any) => void;
 }
 
 const fmtDate = (iso: string) => {
@@ -64,9 +66,9 @@ const typeBadge = (t: MoveType) => (
   </span>
 );
 
-export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsChanged, onEdit }: BoxDetailModalProps) {
+export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsChanged, onEdit, onProductCreated }: BoxDetailModalProps) {
   const [tab, setTab] = useState<Tab>('conteudo');
-  const [contents, setContents] = useState<BoxContent[]>([]);
+  const [rawContents, setContents] = useState<BoxContent[]>([]);
   const [loading, setLoading] = useState(false);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [histLoading, setHistLoading] = useState(false);
@@ -119,6 +121,14 @@ export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsCh
   }, [isOpen, box]);
 
   const handleMoved = () => { fetchContents(); fetchMovements(); onContentsChanged(); };
+
+  // Produto resolvido no render: um produto recém-cadastrado aparece assim que entra na lista.
+  const contents = useMemo(
+    () => rawContents
+      .map(c => ({ ...c, product: allProducts.find(p => p.id === c.productId) ?? c.product }))
+      .sort((a, b) => (a.product?.name ?? '').localeCompare(b.product?.name ?? '', 'pt-BR')),
+    [rawContents, allProducts],
+  );
 
   const totalUnits = contents.reduce((s, c) => s + c.quantity, 0);
 
@@ -353,6 +363,7 @@ export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsCh
         contents={contents}
         initialType={move?.type ?? 'entrada'}
         initialProductId={move?.productId ?? null}
+        onProductCreated={onProductCreated}
       />
     </>
   );
