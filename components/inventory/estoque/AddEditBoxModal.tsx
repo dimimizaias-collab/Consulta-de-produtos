@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Package, X, ScanLine } from 'lucide-react';
+import { Package, X, ScanLine, Wand2, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import type { ScopeCompany } from '@/lib/company-scope';
@@ -24,6 +24,29 @@ export type StorageBox = {
   shelfName?: string;
 };
 
+/** "06", "6" e " 006 " contam como o mesmo código. */
+export function normalizeBoxCode(code: string): string {
+  const c = code.trim().toUpperCase();
+  return /^\d+$/.test(c) ? c.replace(/^0+(?=\d)/, '') : c;
+}
+
+/** Próximo código numérico da sequência 01, 02, 03… (maior número + 1, mínimo 2 dígitos). */
+function nextSequentialCode(codes: string[]): string {
+  let max = 0;
+  for (const c of codes) {
+    const t = c.trim();
+    if (/^\d+$/.test(t)) max = Math.max(max, parseInt(t, 10));
+  }
+  return String(max + 1).padStart(2, '0');
+}
+
+async function fetchCompanyCodes(companyId: string | null): Promise<{ id: string; code: string }[] | null> {
+  const q = supabase.from('storage_boxes').select('id, code');
+  const { data, error } = await (companyId ? q.eq('company_id', companyId) : q.is('company_id', null));
+  if (error) return null;
+  return (data ?? []) as { id: string; code: string }[];
+}
+
 interface AddEditBoxModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -36,17 +59,42 @@ interface AddEditBoxModalProps {
   companyId: string | null;
   /** Lista de lojas: só usada para atribuir loja a uma caixa antiga ("Sem loja"). */
   companies: ScopeCompany[];
+  /** Caixas já carregadas da loja em exibição — usadas para avisar de código repetido. */
+  existingBoxes?: StorageBox[];
 }
 
-export function AddEditBoxModal({ isOpen, onClose, onSaved, editing, shelves, defaultShelfId, companyId, companies }: AddEditBoxModalProps) {
+export function AddEditBoxModal({ isOpen, onClose, onSaved, editing, shelves, defaultShelfId, companyId, companies, existingBoxes = [] }: AddEditBoxModalProps) {
   const [code, setCode] = useState('');
   const [shelfId, setShelfId] = useState<string>('');
   const [description, setDescription] = useState('');
   const [assignCompany, setAssignCompany] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [generating, setGenerating] = useState(false);
 
   const isLegacy = !!editing && !editing.companyId;
+  // Loja onde o código precisa ser único (caixa antiga sendo movida → loja de destino).
+  const targetCompanyId = isLegacy && assignCompany ? assignCompany : (editing ? editing.companyId : companyId);
+  const checkAgainstLoaded = targetCompanyId === companyId;
+
+  const duplicate = useMemo(() => {
+    if (!checkAgainstLoaded || !code.trim()) return null;
+    const n = normalizeBoxCode(code);
+    return existingBoxes.find(b => b.id !== editing?.id && normalizeBoxCode(b.code) === n) ?? null;
+  }, [code, existingBoxes, editing, checkAgainstLoaded]);
+
+  const handleGenerate = async () => {
+    if (!targetCompanyId && !editing) { setError('Selecione uma loja em "Visualizar dados de".'); return; }
+    setGenerating(true);
+    try {
+      const rows = await fetchCompanyCodes(targetCompanyId);
+      const codes = (rows ?? existingBoxes).filter(b => b.id !== editing?.id).map(b => b.code);
+      setCode(nextSequentialCode(codes));
+      setError('');
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -61,8 +109,15 @@ export function AddEditBoxModal({ isOpen, onClose, onSaved, editing, shelves, de
   const handleSave = async () => {
     if (!code.trim()) { setError('Código obrigatório.'); return; }
     if (!editing && !companyId) { setError('Selecione uma loja em "Visualizar dados de".'); return; }
+    if (duplicate) { setError(`Já existe a caixa ${duplicate.code} nesta loja.`); return; }
     setSaving(true);
     try {
+      // Confere no banco (a lista da tela pode estar desatualizada).
+      const rows = await fetchCompanyCodes(targetCompanyId);
+      const n = normalizeBoxCode(code);
+      const clash = rows?.find(b => b.id !== editing?.id && normalizeBoxCode(b.code) === n);
+      if (clash) { setError(`Já existe a caixa ${clash.code} nesta loja.`); return; }
+
       // Atribuir loja a uma caixa antiga tira ela da prateleira (as prateleiras listadas são "Sem loja").
       const moving = isLegacy && !!assignCompany;
       const payload = {
@@ -112,15 +167,31 @@ export function AddEditBoxModal({ isOpen, onClose, onSaved, editing, shelves, de
             <div className="p-3.5 flex flex-col gap-3">
               <div>
                 <label className={labelCls}><ScanLine size={11} strokeWidth={2.5} /> Código da caixa *</label>
-                <input
-                  autoFocus
-                  value={code}
-                  onChange={e => { setCode(e.target.value.toUpperCase()); setError(''); }}
-                  onKeyDown={e => e.key === 'Enter' && handleSave()}
-                  placeholder="Ex: CX-001"
-                  className={cn(inputCls, 'font-mono', error && '!border-[#D81E1E]')}
-                />
-                <p className="text-[10.5px] font-semibold text-on-surface/40 mt-1">Vai no QR da etiqueta colada na caixa.</p>
+                <div className="flex gap-2">
+                  <input
+                    autoFocus
+                    value={code}
+                    onChange={e => { setCode(e.target.value.toUpperCase()); setError(''); }}
+                    onKeyDown={e => e.key === 'Enter' && handleSave()}
+                    placeholder="Ex: 01"
+                    className={cn(inputCls, 'font-mono flex-1', (error || duplicate) && '!border-[#D81E1E]')}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={generating}
+                    title="Gerar o próximo código da sequência (01, 02, 03…)"
+                    className={cn(btnCls, 'h-[34px] px-3 shrink-0')}
+                  >
+                    {generating ? <Loader2 size={13} strokeWidth={2.5} className="animate-spin" /> : <Wand2 size={13} strokeWidth={2.5} />}
+                    Gerar
+                  </button>
+                </div>
+                {duplicate ? (
+                  <p className="text-[10.5px] font-bold text-[#D81E1E] mt-1">Código já usado pela caixa {duplicate.code} nesta loja.</p>
+                ) : (
+                  <p className="text-[10.5px] font-semibold text-on-surface/40 mt-1">Vai no QR da etiqueta colada na caixa.</p>
+                )}
               </div>
 
               <div>
@@ -168,7 +239,7 @@ export function AddEditBoxModal({ isOpen, onClose, onSaved, editing, shelves, de
 
             <div className={footerCls}>
               <button onClick={onClose} className={btnCls}>Cancelar</button>
-              <button onClick={handleSave} disabled={saving} className={cn(btnPrimaryCls, 'flex-1')}>
+              <button onClick={handleSave} disabled={saving || !!duplicate} className={cn(btnPrimaryCls, 'flex-1')}>
                 {saving ? 'Salvando…' : editing ? 'Salvar' : 'Criar caixa'}
               </button>
             </div>

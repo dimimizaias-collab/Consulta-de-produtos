@@ -506,6 +506,7 @@ export function EstoqueManager({ products }: EstoqueManagerProps) {
         defaultShelfId={defaultBoxShelfId}
         companyId={companyId}
         companies={companies}
+        existingBoxes={boxes}
       />
       <BoxDetailModal
         isOpen={!!detailBox}
