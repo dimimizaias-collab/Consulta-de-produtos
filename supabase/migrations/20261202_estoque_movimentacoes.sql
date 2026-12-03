@@ -3,10 +3,10 @@
 -- Execute este script no SQL Editor do Supabase ANTES do Redeploy.
 --
 -- Toda alteração de conteúdo de caixa passa pela função box_move(), que
--- atualiza box_contents e grava o registro em box_movements na mesma transação.
+-- atualiza box_contents e grava o registro em storage_box_movements na mesma transação.
 -- ============================================================
 
-CREATE TABLE IF NOT EXISTS box_movements (
+CREATE TABLE IF NOT EXISTS storage_box_movements (
   id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   box_id          UUID        NOT NULL REFERENCES storage_boxes(id) ON DELETE CASCADE,
   product_id      UUID        REFERENCES products(id) ON DELETE SET NULL,
@@ -22,15 +22,15 @@ CREATE TABLE IF NOT EXISTS box_movements (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS box_movements_box_idx ON box_movements(box_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS box_movements_product_idx ON box_movements(product_id);
+CREATE INDEX IF NOT EXISTS storage_box_movements_box_idx ON storage_box_movements(box_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS storage_box_movements_product_idx ON storage_box_movements(product_id);
 
 -- Leitura do histórico pelo app (o projeto liga RLS em tabelas novas automaticamente).
-ALTER TABLE box_movements ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "box_movements_authenticated" ON box_movements;
-CREATE POLICY "box_movements_authenticated" ON box_movements
+ALTER TABLE storage_box_movements ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "storage_box_movements_authenticated" ON storage_box_movements;
+CREATE POLICY "storage_box_movements_authenticated" ON storage_box_movements
   FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
-GRANT SELECT, INSERT ON box_movements TO authenticated;
+GRANT SELECT, INSERT ON storage_box_movements TO authenticated;
 
 CREATE OR REPLACE FUNCTION box_move(
   p_box_id     UUID,
@@ -84,14 +84,14 @@ BEGIN
 
   SELECT name, ean INTO v_name, v_ean FROM products WHERE id = p_product_id;
 
-  INSERT INTO box_movements (box_id, product_id, product_name, product_ean, type, quantity, quantity_after, note, user_id, user_name)
+  INSERT INTO storage_box_movements (box_id, product_id, product_name, product_ean, type, quantity, quantity_after, note, user_id, user_name)
   VALUES (p_box_id, p_product_id, v_name, v_ean, p_type, p_quantity, v_after, NULLIF(TRIM(p_note), ''), p_user_id, p_user_name);
 
   RETURN v_after;
 END;
 $$;
 
--- Roda com o dono da função (passa por RLS de box_contents/box_movements),
+-- Roda com o dono da função (passa por RLS de box_contents/storage_box_movements),
 -- mas só usuário logado pode chamar.
 REVOKE ALL ON FUNCTION box_move(UUID, UUID, TEXT, INTEGER, TEXT, UUID, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION box_move(UUID, UUID, TEXT, INTEGER, TEXT, UUID, TEXT) TO authenticated;
