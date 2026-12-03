@@ -100,7 +100,10 @@ export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsCh
       .order('created_at', { ascending: false })
       .limit(500);
     if (error) {
-      setHistError('Histórico indisponível. Rode a migração 20261202_estoque_movimentacoes.sql no Supabase.');
+      console.error('[estoque] histórico falhou', error);
+      setHistError(error.code === 'PGRST205' || error.code === '42P01'
+        ? 'Histórico indisponível: tabela box_movements não encontrada. Rode a migração 20261202_estoque_movimentacoes.sql no Supabase.'
+        : `Histórico indisponível: ${error.message}`);
       setMovements([]);
     } else {
       setMovements((data ?? []).map((r: any) => ({

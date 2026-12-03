@@ -183,7 +183,8 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
       .select()
       .single();
     if (insError || !data) {
-      setError('Não foi possível cadastrar o produto.');
+      setError(`Não foi possível cadastrar o produto${insError ? `: ${insError.message}` : '.'}`);
+      if (insError) console.error('[estoque] cadastro de produto falhou', insError);
       return null;
     }
     const created = mapNewProduct(data);
@@ -221,8 +222,9 @@ export function MoveBoxItemsModal({ isOpen, onClose, onMoved, box, allProducts, 
       });
       if (rpcError) {
         if (rpcError.message?.includes('SALDO_INSUFICIENTE')) setError('Saldo insuficiente na caixa — o conteúdo mudou, confira e tente de novo.');
-        else if (rpcError.code === 'PGRST202' || rpcError.message?.includes('box_move')) setError('Função box_move não encontrada no banco. Rode a migração 20261202_estoque_movimentacoes.sql no Supabase.');
-        else setError('Não foi possível registrar a movimentação.');
+        else if (rpcError.code === 'PGRST202') setError('Função box_move não encontrada no banco. Rode a migração 20261202_estoque_movimentacoes.sql no Supabase.');
+        else setError(`Não foi possível registrar a movimentação: ${rpcError.message}${rpcError.code ? ` (${rpcError.code})` : ''}`);
+        console.error('[estoque] box_move falhou', rpcError);
         onMoved();
         return;
       }

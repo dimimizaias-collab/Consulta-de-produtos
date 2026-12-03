@@ -25,6 +25,13 @@ CREATE TABLE IF NOT EXISTS box_movements (
 CREATE INDEX IF NOT EXISTS box_movements_box_idx ON box_movements(box_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS box_movements_product_idx ON box_movements(product_id);
 
+-- Leitura do histórico pelo app (o projeto liga RLS em tabelas novas automaticamente).
+ALTER TABLE box_movements ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "box_movements_authenticated" ON box_movements;
+CREATE POLICY "box_movements_authenticated" ON box_movements
+  FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+GRANT SELECT, INSERT ON box_movements TO authenticated;
+
 CREATE OR REPLACE FUNCTION box_move(
   p_box_id     UUID,
   p_product_id UUID,
@@ -33,7 +40,11 @@ CREATE OR REPLACE FUNCTION box_move(
   p_note       TEXT DEFAULT NULL,
   p_user_id    UUID DEFAULT NULL,
   p_user_name  TEXT DEFAULT NULL
-) RETURNS INTEGER AS $$
+) RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
   v_current INTEGER;
   v_after   INTEGER;
@@ -78,7 +89,12 @@ BEGIN
 
   RETURN v_after;
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+-- Roda com o dono da função (passa por RLS de box_contents/box_movements),
+-- mas só usuário logado pode chamar.
+REVOKE ALL ON FUNCTION box_move(UUID, UUID, TEXT, INTEGER, TEXT, UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION box_move(UUID, UUID, TEXT, INTEGER, TEXT, UUID, TEXT) TO authenticated;
 
 -- Recarrega o cache da API do Supabase para a função aparecer no supabase.rpc().
 NOTIFY pgrst, 'reload schema';
