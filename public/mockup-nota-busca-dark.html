@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nota — Busca rápida</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --page: #D9D4C2;
+    --modal: #FDFAF0;
+    --modal-border: rgba(26,26,10,0.10);
+    --head: #F6F1DF;
+    --head-border: #E6DDC2;
+    --text: #1A1A0E;
+    --muted: rgba(26,26,10,0.40);
+    --faint: rgba(26,26,10,0.22);
+    --btn: rgba(26,26,10,0.06);
+    --btn-hover: rgba(26,26,10,0.11);
+    --field: #FFFFFF;
+    --field-border: #E0D8BF;
+    --field-hover: #D2C8A8;
+    --chip: #FFF3A6;
+    --chip-border: #EADB6A;
+    --chip-text: #1A1A0E;
+    --menu: #FFFFFF;
+    --menu-hover: #FFF8D0;
+    --row-even: #FFFFFF;
+    --row-odd: #FAF7EE;
+    --row-hover: #FFF8D0;
+    --row-line: #EFE8D2;
+    --cell-muted: rgba(26,26,10,0.35);
+    --col-head: #FFE500;
+    --col-head-border: #D4C000;
+    --col-head-text: rgba(26,26,10,0.58);
+    --mark: rgba(255,229,0,0.55);
+    --footer: #FDFAF0;
+    --tab-active: #1A1A0E;
+  }
+  html.dark {
+    --page: #0E0E0B;
+    --modal: #1E1E18;
+    --modal-border: rgba(242,240,227,0.07);
+    --head: #252520;
+    --head-border: rgba(242,240,227,0.07);
+    --text: #F2F0E3;
+    --muted: rgba(242,240,227,0.35);
+    --faint: rgba(242,240,227,0.22);
+    --btn: rgba(242,240,227,0.06);
+    --btn-hover: rgba(242,240,227,0.11);
+    --field: #1E1E18;
+    --field-border: rgba(242,240,227,0.10);
+    --field-hover: rgba(242,240,227,0.18);
+    --chip: rgba(255,229,0,0.12);
+    --chip-border: rgba(255,229,0,0.28);
+    --chip-text: #FFE500;
+    --menu: #2E2E28;
+    --menu-hover: rgba(255,229,0,0.08);
+    --row-even: #252520;
+    --row-odd: #1E1E18;
+    --row-hover: rgba(242,240,227,0.04);
+    --row-line: rgba(242,240,227,0.05);
+    --cell-muted: rgba(242,240,227,0.35);
+    --col-head: #FFE500;
+    --col-head-border: #C8B800;
+    --col-head-text: rgba(26,26,10,0.58);
+    --mark: rgba(255,229,0,0.28);
+    --footer: #1E1E18;
+    --tab-active: #F2F0E3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); font-family: 'DM Sans', sans-serif; color: var(--text); padding: 28px; min-height: 100vh; }
+  .note {
+    background: var(--modal); border: 1px solid var(--modal-border);
+    border-radius: 0; /* ← bordas quadradas */
+    box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25);
+    overflow: hidden; display: flex; flex-direction: column; max-width: 1480px; margin: 0 auto;
+  }
+  .anno { max-width: 1480px; margin: 0 auto 12px; display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--muted); font-weight: 600; flex-wrap: wrap; }
+  .anno b { color: var(--text); }
+  .anno .pill { padding: 4px 10px; border-radius: 999px; background: var(--btn); }
+  .anno button { font: inherit; border: 1px solid var(--field-border); background: var(--field); color: var(--text); padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+
+  /* Header */
+  .head { display: flex; align-items: center; gap: 20px; padding: 20px 24px; background: var(--head); border-bottom: 1px solid var(--head-border); }
+  .title { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+  .ico { width: 48px; height: 48px; border-radius: 12px; background: rgba(245,158,11,0.12); color: #F59E0B; display: grid; place-items: center; }
+  .title h3 { margin: 0; font-size: 20px; font-weight: 900; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+  .title h3 svg { color: var(--faint); }
+  .title .sub { font-size: 12px; color: var(--faint); margin-top: 2px; }
+
+  /* Busca rápida */
+  .search { flex: 1; min-width: 260px; max-width: 460px; margin-left: auto; position: relative; }
+  .sfield {
+    height: 38px; display: flex; align-items: center; gap: 2px;
+    background: var(--field); border: 1.5px solid var(--field-border); border-radius: 12px;
+    padding: 0 4px 0 11px; transition: border-color 130ms, box-shadow 130ms;
+  }
+  .sfield:hover { border-color: var(--field-hover); }
+  .sfield:focus-within { border-color: #D81E1E; box-shadow: 0 0 0 3px rgba(216,30,30,0.13); }
+  .sfield.active { border-color: #EADB6A; }
+  html.dark .sfield.active { border-color: rgba(255,229,0,0.35); }
+  .sfield > svg.lupa { color: var(--muted); flex-shrink: 0; }
+  .sfield input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text);
+    font: 600 13px 'DM Sans', sans-serif; padding: 0 8px; height: 100%; caret-color: #D81E1E;
+  }
+  .sfield input::placeholder { color: var(--faint); font-weight: 500; }
+  .clear {
+    width: 26px; height: 26px; border-radius: 8px; border: 0; background: transparent; color: var(--muted);
+    display: grid; place-items: center; cursor: pointer; flex-shrink: 0;
+    transition: background 130ms, color 130ms, opacity 130ms, transform 130ms;
+  }
+  .clear:hover { background: rgba(216,30,30,0.09); color: #D81E1E; }
+  .clear:active { transform: scale(0.9); }
+  .clear[hidden] { display: none; }
+  .sep { width: 1px; height: 18px; background: var(--field-border); margin: 0 4px; flex-shrink: 0; }
+  .colbtn {
+    height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 9px; border-radius: 8px;
+    border: 1px solid var(--chip-border); background: var(--chip); color: var(--chip-text);
+    font: 800 10.5px 'DM Sans', sans-serif; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; flex-shrink: 0;
+    max-width: 170px; transition: filter 130ms, transform 130ms;
+  }
+  .colbtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .colbtn:hover { filter: brightness(0.97); }
+  .colbtn:active { transform: scale(0.97); }
+  .colbtn svg { flex-shrink: 0; opacity: .7; }
+  .count { position: absolute; left: 12px; top: calc(100% + 4px); font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .count b { color: var(--text); }
+
+  .menu {
+    position: absolute; right: 0; top: calc(100% + 6px); width: 230px; z-index: 20;
+    background: var(--menu); border: 1px solid var(--field-border); border-radius: 12px;
+    box-shadow: 0 16px 36px -10px rgba(0,0,0,0.28); padding: 5px;
+    transform-origin: top right; opacity: 0; transform: scale(0.97) translateY(-4px); pointer-events: none;
+    transition: opacity 130ms cubic-bezier(0.23,1,0.32,1), transform 130ms cubic-bezier(0.23,1,0.32,1);
+  }
+  .menu.open { opacity: 1; transform: none; pointer-events: auto; }
+  .menu .mh { font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); padding: 7px 9px 5px; }
+  .menu button {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer;
+    font: 600 12.5px 'DM Sans', sans-serif; padding: 8px 9px; border-radius: 8px;
+  }
+  .menu button:hover { background: var(--menu-hover); }
+  .menu button .ck { color: #D81E1E; opacity: 0; }
+  .menu button.sel { font-weight: 800; }
+  .menu button.sel .ck { opacity: 1; }
+  .menu hr { border: 0; border-top: 1px solid var(--row-line); margin: 4px 2px; }
+
+  .tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .b { width: 36px; height: 36px; border-radius: 12px; border: 0; background: var(--btn); color: var(--text); display: grid; place-items: center; }
+  .b.round { width: 32px; height: 32px; border-radius: 999px; color: var(--muted); }
+  .b.dim { opacity: .3; }
+  .b.yellow { background: #FFE500; color: #1A1A0E; }
+  .b.xl { background: rgba(29,111,66,0.12); color: #1D6F42; }
+  .b.dl { background: rgba(59,130,246,0.12); color: #3B82F6; }
+  .b.xml { background: rgba(168,85,247,0.12); color: #A855F7; }
+  .vsep { width: 1px; height: 20px; background: var(--btn-hover); }
+  .badge { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 999px; background: rgba(59,130,246,0.10); color: #3B82F6; font-size: 10.5px; font-weight: 900; letter-spacing: 0.08em; border: 1px solid rgba(59,130,246,0.25); }
+  .close { width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--btn-hover); background: var(--btn); color: var(--muted); display: grid; place-items: center; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 26px; padding: 0 24px; border-bottom: 1px solid var(--head-border); background: var(--modal); }
+  .tab { padding: 13px 0 11px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.08em; color: var(--faint); display: flex; gap: 7px; align-items: center; border-bottom: 2px solid transparent; }
+  .tab.on { color: var(--tab-active); border-color: var(--tab-active); }
+  .tab .n { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--btn-hover); }
+
+  /* Tabela */
+  .tbl { overflow: auto; max-height: 460px; }
+  table { border-collapse: collapse; width: 100%; min-width: 1100px; }
+  th { position: sticky; top: 0; background: var(--col-head); color: var(--col-head-text); border-bottom: 1px solid var(--col-head-border); border-right: 1px solid var(--col-head-border); font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; text-align: left; padding: 10px 12px; white-space: nowrap; }
+  th.hl { background: #F5D800; color: #1A1A0E; box-shadow: inset 0 -3px 0 #D81E1E; }
+  td { padding: 0 12px; height: 38px; border-bottom: 1px solid var(--row-line); border-right: 1px solid var(--row-line); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  tbody tr:nth-child(even) td { background: var(--row-odd); }
+  tbody tr:nth-child(odd) td { background: var(--row-even); }
+  tbody tr:hover td { background: var(--row-hover); }
+  td.num { color: var(--faint); text-align: center; width: 44px; }
+  td.mono { font-family: 'DM Mono', monospace; font-size: 11.5px; color: var(--cell-muted); font-weight: 500; }
+  td.r { text-align: right; }
+  td.med { text-align: right; font-weight: 800; color: var(--cell-muted); }
+  td.prod { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+  .empty td { text-align: center; height: 120px; color: var(--muted); font-weight: 600; }
+
+  .foot { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-top: 1px solid var(--head-border); background: var(--footer); }
+  .fp { font-size: 13px; color: var(--muted); padding: 8px 14px; border-radius: 12px; border: 1px solid var(--head-border); }
+  .fp b { color: var(--text); }
+  .save { margin-left: auto; background: #D81E1E; color: #fff; border: 0; height: 44px; padding: 0 22px; border-radius: 12px; font: 900 14px 'DM Sans'; }
+</style>
+</head>
+<body>
+
+<div class="anno">
+  <span class="pill"><b>Mockup</b> — janela da nota</span>
+  <span>① janela com cantos quadrados · ② busca rápida entre o fornecedor e o Desfazer</span>
+  <button onclick="document.documentElement.classList.toggle('dark')">Alternar claro/escuro</button>
+</div>
+
+<div class="note">
+  <div class="head">
+    <div class="title">
+      <div class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8M16 13H8M16 17H8"/></svg></div>
+      <div>
+        <h3>DISPEL MAXX <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></h3>
+        <div class="sub">+ Número da nota</div>
+      </div>
+    </div>
+
+    <!-- BUSCA RÁPIDA -->
+    <div class="search">
+      <div class="sfield" id="sfield">
+        <svg class="lupa" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" placeholder="Buscar em todas as colunas…" autocomplete="off">
+        <button class="clear" id="clear" title="Limpar busca (Esc)" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+        <div class="sep"></div>
+        <button class="colbtn" id="colbtn" title="Escolher coluna da busca">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 3H2l8 9.46V19l4 2v-8.54z"/></svg>
+          <span id="collabel">Todas</span>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+      <div class="menu" id="menu">
+        <div class="mh">Buscar na coluna</div>
+        <div id="menuitems"></div>
+      </div>
+      <div class="count" id="count"></div>
+    </div>
+
+    <div class="tools">
+      <button class="b"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button class="b dim"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+      <div class="vsep"></div>
+      <button class="b round"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M22 3H2l8 9.46V19l4 2v-8.54z"/></svg></button>
+      <button class="b round yellow"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24M2 2l20 20M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/></svg></button>
+      <button class="b round"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/></svg></button>
+      <div class="vsep"></div>
+      <button class="b xl"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="4" fill="#1D6F42"/><path d="M7 7l4 5-4 5M17 7l-4 5 4 5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button class="b dl"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 15V3M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg></button>
+      <button class="b xml"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="m10 13-2 2 2 2M14 17l2-2-2-2"/></svg></button>
+      <div class="vsep"></div>
+      <span class="badge">● REVISÃO</span>
+      <button class="close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab on">PRODUTOS <span class="n">59</span></div>
+    <div class="tab">NOTA ORIGINAL</div>
+    <div class="tab">RECEBIMENTO</div>
+    <div class="tab">FINANCEIRO</div>
+  </div>
+
+  <div class="tbl">
+    <table>
+      <thead><tr id="thead"></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <div class="foot">
+    <span class="fp">Total: <b>59 itens</b></span>
+    <span class="fp" style="border:0;color:#0A7A55;font-weight:700">0 verificados</span>
+    <span class="fp">Valor total da nota: <b>R$ 1769.44</b></span>
+    <button class="save">Salvar</button>
+  </div>
+</div>
+
+<script>
+const cols = [
+  { k: 'cod', label: 'Código', cls: 'mono' },
+  { k: 'prod', label: 'Produto na nota', cls: 'prod' },
+  { k: 'ean', label: 'EAN', cls: 'mono' },
+  { k: 'med', label: 'Medida', cls: 'med' },
+  { k: 'qtd', label: 'Qtd.', cls: 'r' },
+  { k: 'custo', label: 'Preço custo', cls: 'r' },
+  { k: 'total', label: 'Valor total', cls: 'r' },
+];
+const rows = [
+  ['0046','PROTETOR PARA TOMADA CART.C/03','7898254360468','CART','12','R$ 1,10','R$ 13,20'],
+  ['0101','GANCHO + BUCHA Nº 08 KIT.C/04','7898254361014','KIT','6','R$ 1,00','R$ 6,00'],
+  ['0102','PITÃO + BUCHA Nº 08 KIT.C/04','7898254361021','KIT','6','R$ 1,00','R$ 6,00'],
+  ['0122','AGULHA PARA DESENTUPIR FOGÃO','7898254361229','CART','6','R$ 0,65','R$ 3,90'],
+  ['0152','COLA DE SILICONE 50GRS. CART','7898254361526','CART','6','R$ 5,60','R$ 33,60'],
+  ['0153','ROLO DE ESPUMA C/CABO 05CM','7898254361533','CART','6','R$ 2,30','R$ 13,80'],
+  ['0154','ROLO DE ESPUMA C/CABO 10CM','7898254361540','CART','6','R$ 3,05','R$ 18,30'],
+  ['0203','PLUG RR 3/4 CART.C/01','7898254362035','CART','6','R$ 1,20','R$ 7,20'],
+  ['0237','VELA PARA FILTRO','7898254362370','GR','18','R$ 4,85','R$ 87,30'],
+  ['0265','RODO PARA PIA ALUMÍNIO','7898254362653','GR','12','R$ 4,50','R$ 54,00'],
+  ['0317','ENVELOPE BRANCO CART.C/06','7898254363179','CART','12','R$ 1,00','R$ 12,00'],
+].map(r => Object.fromEntries(cols.map((c, i) => [c.k, r[i]])));
+
+let col = null; // null = todas
+const q = document.getElementById('q'), clear = document.getElementById('clear'),
+      sfield = document.getElementById('sfield'), menu = document.getElementById('menu'),
+      colbtn = document.getElementById('colbtn'), collabel = document.getElementById('collabel'),
+      count = document.getElementById('count');
+
+const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function hl(text, term) {
+  if (!term) return esc(text);
+  const i = norm(text).indexOf(norm(term));
+  if (i < 0) return esc(text);
+  return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + term.length)) + '</mark>' + esc(text.slice(i + term.length));
+}
+function render() {
+  const term = q.value.trim();
+  document.getElementById('thead').innerHTML = '<th style="text-align:center">#</th>' +
+    cols.map(c => `<th class="${col === c.k ? 'hl' : ''}">${c.label}</th>`).join('');
+  const keys = col ? [col] : cols.map(c => c.k);
+  const list = rows.map((r, i) => ({ r, i })).filter(({ r }) => !term || keys.some(k => norm(r[k]).includes(norm(term))));
+  document.getElementById('tbody').innerHTML = list.length
+    ? list.map(({ r, i }) => `<tr><td class="num">${i + 1}</td>` + cols.map(c =>
+        `<td class="${c.cls}">${keys.includes(c.k) ? hl(r[c.k], term) : esc(r[c.k])}</td>`).join('') + '</tr>').join('')
+    : `<tr class="empty"><td colspan="${cols.length + 1}">Nenhum produto encontrado para “${esc(term)}”</td></tr>`;
+  clear.hidden = !term;
+  sfield.classList.toggle('active', !!term);
+  count.innerHTML = term ? `<b>${list.length}</b> de 59 produtos` : '';
+  const label = col ? cols.find(c => c.k === col).label : 'Todas';
+  collabel.textContent = label;
+  q.placeholder = col ? `Buscar em ${label}…` : 'Buscar em todas as colunas…';
+  document.getElementById('menuitems').innerHTML =
+    `<button data-k="" class="${!col ? 'sel' : ''}">Todas as colunas ${ck}</button><hr>` +
+    cols.map(c => `<button data-k="${c.k}" class="${col === c.k ? 'sel' : ''}">${c.label} ${ck}</button>`).join('');
+}
+const ck = '<svg class="ck" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M20 6 9 17l-5-5"/></svg>';
+
+q.addEventListener('input', render);
+q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; render(); } });
+clear.addEventListener('click', () => { q.value = ''; render(); q.focus(); });
+colbtn.addEventListener('click', e => { e.stopPropagation(); menu.classList.toggle('open'); });
+menu.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  col = b.dataset.k || null; menu.classList.remove('open'); render(); q.focus();
+});
+document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.classList.remove('open'); });
+
+// Estado inicial de exemplo: busca ativa em "Produto na nota"
+col = 'prod'; q.value = 'rolo'; render();
+</script>
+</body>
+</html>

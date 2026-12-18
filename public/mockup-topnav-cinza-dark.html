@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup — Cabeçalho cinza escuro</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700;800;900&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root[data-theme="light"] {
+    --page: #FDFAF0; --ink: #1A1A0E; --muted: rgba(26,26,10,0.45);
+    /* atual (amarelo) */
+    --y-bg: #FBF35E; --y-border: #D9CF45;
+    /* novo: cinza escuro */
+    --g-bg: #2B2B27; --g-border: #1A1A17; --g-ink: #F2F0E3;
+    --g-hover: rgba(242,240,227,0.08); --g-badge-border: rgba(242,240,227,0.16); --g-badge-ink: rgba(242,240,227,0.55);
+    --chip-bg: rgba(216,30,30,0.20); --chip-ink: #FF5A4E;
+    --table-bg: #FFFFFF; --table-border: #A8A290; --row-alt: #FAF7EE; --total-row: #FFF8D0;
+    --label-col: rgba(26,26,10,0.07);
+  }
+  :root[data-theme="dark"] {
+    --page: #1E1E18; --ink: #F2F0E3; --muted: rgba(242,240,227,0.40);
+    --y-bg: #252520; --y-border: rgba(255,255,255,0.08);
+    --g-bg: #2F2F2C; --g-border: rgba(255,255,255,0.10); --g-ink: #F2F0E3;
+    --g-hover: rgba(242,240,227,0.07); --g-badge-border: rgba(242,240,227,0.14); --g-badge-ink: rgba(242,240,227,0.50);
+    --chip-bg: rgba(216,30,30,0.16); --chip-ink: #FF5A4E;
+    --table-bg: #1E1E18; --table-border: rgba(255,255,255,0.20); --row-alt: #1B1B16; --total-row: rgba(255,229,0,0.05);
+    --label-col: rgba(0,0,0,0.25);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #E9E4D2; font-family: 'DM Sans', sans-serif; color: var(--ink); padding: 28px 16px 48px; }
+  :root[data-theme="dark"] body { background: #121210; }
+  h2 { font-size: 12px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; color: #6B6650; margin: 0 auto 10px; max-width: 1100px; }
+  :root[data-theme="dark"] h2 { color: #8A8672; }
+  .note { font-size: 12.5px; color: #6B6650; max-width: 1100px; margin: -4px auto 12px; }
+  :root[data-theme="dark"] .note { color: #8A8672; }
+  .frame { max-width: 1100px; margin: 0 auto 36px; height: 330px; background: var(--page); border: 1px solid rgba(0,0,0,0.18); overflow: hidden; display: grid; grid-template-columns: 64px 1fr; grid-template-rows: 44px 1fr; box-shadow: 0 10px 30px -14px rgba(0,0,0,.35); }
+
+  header { grid-column: 1 / -1; display: flex; align-items: stretch; border-bottom: 1px solid; }
+  .logo { width: 64px; display: flex; align-items: center; justify-content: center; border-right: 1px solid; }
+  .logo span { width: 32px; height: 32px; background: #fff; border: 1px solid rgba(0,0,0,.12); display: grid; place-items: center; font-weight: 900; font-size: 9px; color: #D81E1E; }
+  .title { display: flex; align-items: center; gap: 9px; padding: 0 16px; }
+  .chip { width: 28px; height: 28px; display: grid; place-items: center; }
+  .title h1 { font-size: 15px; font-weight: 900; letter-spacing: -0.01em; }
+  .right { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
+  .ver { height: 30px; display: flex; align-items: center; padding: 0 8px; border: 1px solid; font-family: 'DM Mono', monospace; font-size: 10.5px; font-weight: 500; }
+  .avatar { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid; font-size: 11.5px; font-weight: 900; }
+
+  aside { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid; }
+  aside i { width: 48px; height: 44px; display: grid; place-items: center; opacity: .6; }
+  aside i.on { background: #D81E1E; color: #fff; opacity: 1; }
+
+  /* variantes */
+  .yellow header, .yellow aside, .yellow .logo { background: var(--y-bg); border-color: var(--y-border); }
+  .yellow header { color: var(--ink); }
+  .yellow .chip { background: rgba(0,0,0,.09); }
+  :root[data-theme="dark"] .yellow .chip { background: var(--chip-bg); color: #D81E1E; }
+  .yellow .ver { border-color: rgba(0,0,0,.16); color: rgba(26,26,10,.6); }
+  :root[data-theme="dark"] .yellow .ver { border-color: rgba(255,255,255,.14); color: rgba(242,240,227,.5); }
+  .yellow .avatar { border-color: rgba(0,0,0,.16); background: rgba(0,0,0,.06); }
+  :root[data-theme="dark"] .yellow .avatar { border-color: rgba(255,255,255,.14); background: rgba(216,30,30,.13); }
+  .yellow aside { color: var(--ink); }
+
+  .gray header, .gray .logo, .gray.side aside { background: var(--g-bg); border-color: var(--g-border); }
+  .gray header { color: var(--g-ink); }
+  .gray .logo:hover { background: var(--g-hover); }
+  .gray .chip { background: var(--chip-bg); color: var(--chip-ink); }
+  .gray .ver { border-color: var(--g-badge-border); color: var(--g-badge-ink); }
+  .gray .avatar { border-color: var(--g-badge-border); background: var(--chip-bg); color: var(--g-ink); }
+  .gray.side aside { color: var(--g-ink); }
+  .gray.side aside i:not(.on):hover { background: var(--g-hover); opacity: 1; }
+  .gray:not(.side) aside { background: var(--y-bg); border-color: var(--y-border); color: var(--ink); }
+
+  main { padding: 16px; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: var(--table-bg); table-layout: fixed; }
+  th { background: #FFEC4D; height: 30px; padding: 0 10px; text-align: right; font-size: 9px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; color: rgba(26,26,10,.55); box-shadow: inset -1px 0 0 #B8A31F, inset 0 -1.5px 0 #8F7E10; }
+  th:first-child { text-align: left; width: 210px; }
+  td { height: 34px; padding: 0 10px; border-right: 1px solid var(--table-border); border-bottom: 1px solid var(--table-border); text-align: right; font-family: 'DM Mono', monospace; font-size: 12px; }
+  td:first-child { text-align: left; font-family: 'DM Sans', sans-serif; font-weight: 800; background-image: linear-gradient(var(--label-col), var(--label-col)); }
+  tr.alt { background: var(--row-alt); }
+  tr.tot { background: var(--total-row); }
+  tr.tot td:first-child { font-weight: 900; text-transform: uppercase; letter-spacing: .04em; font-size: 11.5px; }
+  .neg { color: #D81E1E; } .pos { color: #1F8A4C; }
+  :root[data-theme="dark"] .pos { color: #4ADE80; }
+</style>
+</head>
+<body>
+
+<template id="screen">
+  <header>
+    <div class="logo"><span>R$1,99</span></div>
+    <div class="title">
+      <span class="chip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg></span>
+      <h1>Financeiro</h1>
+    </div>
+    <div class="right"><span class="ver">v27</span><span class="avatar">DM</span></div>
+  </header>
+  <aside>
+    <i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg></i>
+    <i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></i>
+    <i class="on"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="6" width="18" height="14" rx="1"/><path d="M16 13h2M3 10h18"/></svg></i>
+    <i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 4a4 4 0 0 1 0 8M22 21c0-3-1.5-5-4-5.7"/></svg></i>
+    <i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21a2 2 0 0 0 4 0"/></svg></i>
+  </aside>
+  <main>
+    <table>
+      <tr><th>Previsto · 2026 · Todas as lojas</th><th>Ago</th><th>Set</th><th>Out</th><th>Nov</th><th>Total</th></tr>
+      <tr><td>+ Receitas</td><td>132.950,40</td><td>185.128,12</td><td>3.182,30</td><td>—</td><td>327.074,72</td></tr>
+      <tr class="alt"><td>− Custos variáveis</td><td>85.406,18</td><td>96.734,66</td><td>36.991,20</td><td>14.058,50</td><td>266.421,14</td></tr>
+      <tr><td>− Custos fixos</td><td>42.436,80</td><td>23.433,84</td><td>23.433,84</td><td>23.433,84</td><td>184.262,84</td></tr>
+      <tr class="tot"><td>= Lucro bruto</td><td class="pos">5.107,67</td><td class="pos">64.960,45</td><td class="neg">−57.242,74</td><td class="neg">−37.492,34</td><td class="neg">−123.609,26</td></tr>
+      <tr><td>− Despesas fixas</td><td>15.335,73</td><td>16.908,03</td><td>16.908,03</td><td>16.908,03</td><td>199.862,06</td></tr>
+    </table>
+  </main>
+</template>
+
+<h2>Atual — amarelo</h2>
+<div class="frame yellow"></div>
+
+<h2>Opção A — só a barra do topo cinza escuro</h2>
+<p class="note">O menu lateral continua amarelo; o quadrado da logo fica cinza junto com a barra.</p>
+<div class="frame gray"></div>
+
+<h2>Opção B — barra do topo + menu lateral cinza escuro</h2>
+<p class="note">Moldura toda em cinza; o amarelo fica só nos cabeçalhos das tabelas e destaques.</p>
+<div class="frame gray side"></div>
+
+<script>
+  const tpl = document.getElementById('screen');
+  document.querySelectorAll('.frame').forEach(f => f.appendChild(tpl.content.cloneNode(true)));
+</script>
+</body>
+</html>

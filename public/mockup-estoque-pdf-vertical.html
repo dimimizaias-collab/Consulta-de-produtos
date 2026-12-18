@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Estoque Vertical</title>
+<style>
+  :root { --bg:#1e1e18; --ink:#14140e; --line:#d4d4c8; --head:#c8c8be; --foot:#e8e8e0; --alt:#f5f5f0; --red:#b91c1c; --green:#15803d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:#f2f0e3; font-family: Helvetica, Arial, sans-serif; padding:24px 16px 48px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p.sub { margin:0 0 24px; color:#f2f0e399; font-size:13px; }
+  .row { display:flex; flex-wrap:wrap; gap:32px; justify-content:center; align-items:flex-start; }
+  .label { font-size:11px; font-weight:900; letter-spacing:.08em; text-transform:uppercase; color:#f2f0e366; margin-bottom:8px; }
+  /* A4 retrato: 210 x 297 mm  → 1mm = 2.2px */
+  .page { width:462px; height:653px; background:#fff; color:var(--ink); padding:26px 31px; box-shadow:0 10px 40px rgba(0,0,0,.5); position:relative; }
+  .page.land { width:420px; height:297px; padding:12px 14px; transform-origin:top left; }
+  .hdr { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:9px; }
+  .box { border:1px solid #505050; padding:3px 5px; width:150px; font-size:8px; font-weight:bold; }
+  .box + .box { margin-top:3px; font-weight:normal; font-size:6.5px; color:#464646; }
+  .brand { text-align:right; }
+  .brand b { color:#d81e1e; font-size:12px; display:block; }
+  .brand span { font-size:6.5px; color:#8c8c8c; }
+  table { width:100%; border-collapse:collapse; font-size:6.6px; table-layout:fixed; }
+  th, td { border:1px solid var(--line); padding:3px 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  th { background:var(--head); border-color:#aaa8a0; text-align:left; }
+  th.red { color:var(--red); }
+  tbody tr:nth-child(even) td { background:var(--alt); }
+  tfoot td { background:var(--foot); font-weight:bold; }
+  .r { text-align:right; } .c { text-align:center; }
+  td.wrap { white-space:normal; }
+  .m-red { color:var(--red); } .m-green { color:var(--green); }
+  .pg { position:absolute; bottom:10px; right:31px; font-size:6px; color:#aaa; }
+  .notes { max-width:960px; margin:28px auto 0; font-size:13px; line-height:1.55; color:#f2f0e3cc; }
+  .notes li { margin-bottom:4px; }
+  .land table { font-size:4.6px; } .land th, .land td { padding:1.5px 2px; }
+  .land .box { width:110px; font-size:6px; } .land .brand b { font-size:9px; }
+</style>
+</head>
+<body>
+  <h1>Baixar para Estoque — PDF em retrato (A4 vertical)</h1>
+  <p class="sub">Mockup básico · 210 × 297 mm · mesmo cabeçalho, mesmas cores; colunas redimensionadas para 182 mm úteis.</p>
+
+  <div class="row">
+    <div>
+      <div class="label">Antes · paisagem</div>
+      <div class="page land" id="land"></div>
+    </div>
+    <div>
+      <div class="label">Depois · preset Estoque</div>
+      <div class="page" id="est"></div>
+    </div>
+    <div>
+      <div class="label">Depois · preset Financeiro</div>
+      <div class="page" id="fin"></div>
+    </div>
+  </div>
+
+  <ul class="notes">
+    <li><b>Orientação:</b> todos os presets (Financeiro, Estoque, Personalizado) saem em A4 retrato.</li>
+    <li><b>Cabeçalho:</b> igual ao atual — caixa do fornecedor/nota à esquerda, "Universo do R$1,99" à direita.</li>
+    <li><b>Fonte:</b> cai de 9 pt para 8 pt para caber as colunas na largura menor.</li>
+    <li><b>Produto na Nota:</b> passa a quebrar linha em vez de cortar com "…", já que a coluna ficou mais estreita.</li>
+    <li><b>Cabeçalhos abreviados:</b> "Quantidade" → "Qtd", "Distribuição" → "Distrib.", "Preço Venda" → "P. Venda".</li>
+    <li><b>Mais itens por página</b> na vertical (~40 linhas vs ~25), então notas grandes usam menos folhas.</li>
+  </ul>
+
+<script>
+const items = [
+  ['7891234500017','PANO DE CHÃO XADREZ ALGODÃO 45X70CM','7891234500017',48,3.99,2.10,48],
+  ['7891234500024','ESPONJA DUPLA FACE MULTIUSO PCT C/4','7891234500024',120,1.99,0.95,120],
+  ['7891234500031','BALDE PLÁSTICO 10L COM ALÇA SORTIDO','7891234500031',24,9.99,6.40,24],
+  ['7891234500048','RODO DE PIA 30CM CABO CURTO','7891234500048',36,4.99,2.20,36],
+  ['7891234500055','FLANELA AMARELA 38X58CM','7891234500055',96,1.99,0.80,96],
+  ['7891234500062','PREGADOR DE ROUPA MADEIRA C/24 UNIDADES REFORÇADO','7891234500062',60,2.99,1.30,60],
+  ['7891234500079','VASSOURA NYLON MACIA COM CABO','7891234500079',18,12.99,7.10,18],
+  ['7891234500086','PÁ DE LIXO PLÁSTICA COM CABO LONGO','7891234500086',24,6.99,4.50,24],
+  ['7891234500093','LUVA LÁTEX AMARELA TAM M','7891234500093',72,3.49,1.60,72],
+  ['7891234500109','SACO DE LIXO 50L ROLO C/20','7891234500109',80,4.49,2.75,80],
+];
+const brl = v => v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const hdr = (label) => `<div class="hdr"><div><div class="box">DISTRIBUIDORA EXEMPLO LTDA</div><div class="box">Nota: 123456 · 23/11/2026</div></div><div class="brand"><b>Universo do R$1,99</b><span>${label}</span></div></div>`;
+const rows = items.concat(items).concat(items).slice(0,26);
+const sumQ = rows.reduce((s,r)=>s+r[3],0);
+
+document.getElementById('est').innerHTML = hdr('Relatório de Estoque · Entrada de Mercadoria') + `
+<table><colgroup><col style="width:11%"><col style="width:42%"><col style="width:14.3%"><col style="width:7.1%"><col style="width:9.9%"><col style="width:8.8%"><col style="width:6.6%"></colgroup>
+<thead><tr><th>Código</th><th>Produto na Nota</th><th>EAN</th><th class="r">Qtd</th><th class="r red">P. Venda</th><th class="r red">Distrib.</th><th class="c">Check</th></tr></thead>
+<tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td class="wrap">${r[1]}</td><td>${r[2]}</td><td class="r">${r[3]}</td><td class="r">${brl(r[4])}</td><td class="r">${r[6]}</td><td></td></tr>`).join('')}</tbody>
+<tfoot><tr><td>${rows.length} itens</td><td></td><td></td><td class="r">${sumQ}</td><td></td><td class="r">${sumQ}</td><td></td></tr></tfoot></table><div class="pg">1 / 1</div>`;
+
+const mk = r => (r[4]-r[5])/r[5]*100;
+const tot = rows.reduce((s,r)=>s+r[5]*r[3],0);
+document.getElementById('fin').innerHTML = hdr('Relatório Financeiro · Entrada de Mercadoria') + `
+<table><colgroup><col style="width:11%"><col style="width:35.7%"><col style="width:5.5%"><col style="width:9.9%"><col style="width:11%"><col style="width:9.9%"><col style="width:8.2%"><col style="width:8.8%"></colgroup>
+<thead><tr><th>Código</th><th>Produto na Nota</th><th class="r">Qtd</th><th class="r">P. Custo</th><th class="r">Vlr Total</th><th class="r">P. Venda</th><th class="r">Markup</th><th class="r">Distrib.</th></tr></thead>
+<tbody>${rows.map(r=>{const m=mk(r);const cls=m<65?'m-red':m>100?'m-green':'';return `<tr><td>${r[0]}</td><td class="wrap">${r[1]}</td><td class="r">${r[3]}</td><td class="r">${brl(r[5])}</td><td class="r">${brl(r[5]*r[3])}</td><td class="r">${brl(r[4])}</td><td class="r ${cls}">+${m.toFixed(1)}%</td><td class="r">${r[6]}</td></tr>`}).join('')}</tbody>
+<tfoot><tr><td>${rows.length} itens</td><td></td><td class="r">${sumQ}</td><td></td><td class="r">${brl(tot)}</td><td></td><td class="r">+82.4%</td><td class="r">${sumQ}</td></tr></tfoot></table><div class="pg">1 / 1</div>`;
+
+document.getElementById('land').innerHTML = hdr('Relatório de Estoque · Entrada de Mercadoria') + `
+<table><colgroup><col style="width:9.3%"><col style="width:25.3%"><col style="width:13%"><col style="width:6.7%"><col style="width:8.9%"><col style="width:26%"><col style="width:10.8%"></colgroup>
+<thead><tr><th>Código</th><th>Produto na Nota</th><th>EAN</th><th class="r">Quantidade</th><th class="r red">Preço Venda</th><th class="r red">Distribuição</th><th class="c">Check</th></tr></thead>
+<tbody>${rows.slice(0,14).map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td class="r">${r[3]}</td><td class="r">${brl(r[4])}</td><td class="r">${r[6]}</td><td></td></tr>`).join('')}</tbody></table>`;
+</script>
+</body>
+</html>

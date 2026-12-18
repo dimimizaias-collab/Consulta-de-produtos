@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
   X, Zap, Lock, ArrowRight, ArrowLeft, Copy, Check, Search, Plus, CheckCircle2, Layers, Truck, Pencil, Loader2,
-  CircleHelp, ChevronDown, Trash2, Undo2, Printer,
+  CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
@@ -75,6 +75,12 @@ interface QuickEditItemModalProps {
   openObservation: boolean;
   userName: string | null;
   onObservationChange: (o: ItemObservation | null) => void;
+  /** Falta/sobra registrada no item (null = sem divergência). */
+  discrepancy: { type: 'falta' | 'sobra'; qty: number; missingAll: boolean } | null;
+  /** Conferências do usuário: caixa (quantidades que vieram) e prateleira/estoque físico. */
+  checkBox: boolean;
+  checkShelf: boolean;
+  onCheckChange: (kind: 'box' | 'shelf', checked: boolean) => void;
   isTranslation: boolean;
   eanMatches: QuickEditProduct[];
   searchProducts: (q: string) => QuickEditProduct[];
@@ -283,8 +289,13 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
     description, code, ean, noteUnit, noteQty, supplierUnit, multiplier, realQty,
     cost, adjCost, hasAdj, itemTotal, companyId, sellPrice, suggestedPrice, distribTotal,
     linkedProduct, hasMapping, isTranslation, eanMatches, searchProducts,
-    observation, openObservation, userName,
+    observation, openObservation, userName, discrepancy, checkBox, checkShelf,
   } = props;
+
+  // Conversão: a unidade do fornecedor difere da da nota, ou o multiplicador não é 1.
+  const converted = Math.abs(multiplier - 1) > 0.001
+    || (!!supplierUnit && supplierUnit.trim().toUpperCase() !== (noteUnit || '').trim().toUpperCase());
+  const fmtMult = multiplier.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 
   // Rascunhos de texto dos campos numéricos (o valor "oficial" vive na nota, na página).
   const [focused, setFocused] = useState<string | null>(null);
@@ -763,6 +774,29 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
               </div>
             </div>
 
+            {(converted || discrepancy) && (
+              <div className="flex flex-wrap items-center gap-2 pl-[17px] pr-3.5 py-2 bg-amber-400/[0.14] dark:bg-amber-300/[0.08] border-b border-amber-500/35">
+                <span className="flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-[0.08em] text-amber-800 dark:text-amber-300">
+                  <AlertTriangle size={13} strokeWidth={2.6} /> Atenção
+                </span>
+                {converted && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-white dark:bg-[#1E1E18] border border-amber-500/40 text-[11px] font-bold text-[#1A1A0E] dark:text-[#F2F0E3]">
+                    Conversão de unidade: {noteQty} {noteUnit} → {realQty} {supplierUnit || noteUnit} (×{fmtMult})
+                  </span>
+                )}
+                {discrepancy?.type === 'falta' && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-red-500/[0.1] dark:bg-red-400/[0.12] border border-red-500/40 text-[11px] font-bold text-red-700 dark:text-red-400">
+                    Falta registrada: {discrepancy.missingAll ? 'produto não veio' : `${discrepancy.qty} un.`}
+                  </span>
+                )}
+                {discrepancy?.type === 'sobra' && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-500/[0.1] dark:bg-emerald-400/[0.12] border border-emerald-500/40 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                    Sobra registrada: {discrepancy.qty} un.
+                  </span>
+                )}
+              </div>
+            )}
+
             {(obsPanel || obsDraft) && (observation || obsDraft) && (
               <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}>
                 <ObservationPanel
@@ -1030,6 +1064,28 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
             <Printer size={14} strokeWidth={2.4} />
             <span className="hidden sm:inline">Etiqueta</span>
           </button>
+
+          {([
+            { kind: 'box' as const, label: 'Conf. caixa', title: 'Marcar quando as quantidades que vieram na caixa foram conferidas', icon: Package, on: checkBox },
+            { kind: 'shelf' as const, label: 'Conf. prateleira', title: 'Marcar quando a quantidade na prateleira e no estoque físico foi conferida', icon: Store, on: checkShelf },
+          ]).map(c => (
+            <button
+              key={c.kind}
+              type="button"
+              onClick={() => props.onCheckChange(c.kind, !c.on)}
+              title={c.title}
+              aria-pressed={c.on}
+              className={cn(
+                'shrink-0 inline-flex items-center gap-1.5 h-9 px-3 border text-[12px] font-extrabold transition-colors active:scale-[0.97]',
+                c.on
+                  ? 'bg-emerald-500/[0.14] border-emerald-500/50 text-emerald-700 dark:text-emerald-400'
+                  : 'border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[#1A1A0E] dark:text-[#F2F0E3]'
+              )}
+            >
+              {c.on ? <CheckCircle2 size={14} strokeWidth={2.6} /> : <c.icon size={14} strokeWidth={2.4} />}
+              {c.label}
+            </button>
+          ))}
 
           {/* Status ocupa o espaço entre os botões (flex-1) em vez de absolute — assim não
               passa por baixo do Total do item quando a mensagem de edição é longa. */}

@@ -3744,7 +3744,8 @@ export default function Page() {
   meta?: { supplierName?: string; noteNumber?: string; accessKey?: string },
   layout?: { preset: 'financeiro' | 'estoque' | 'personalizado'; customCols?: string[] }
   ) => {
-    const doc = new jsPDF({ orientation: 'landscape', format: 'a4' });
+    // Retrato (A4 vertical) — mais linhas por folha; colunas dimensionadas para 182mm úteis.
+    const doc = new jsPDF({ orientation: 'portrait', format: 'a4' });
     const fmtCur = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
     const fmtNum = (v: number) => new Intl.NumberFormat('pt-BR').format(Math.round(v));
 
@@ -3758,12 +3759,12 @@ export default function Page() {
 
     const preset   = layout?.preset ?? 'financeiro';
     const marginX  = 14;
-    const pageW    = 297; // landscape A4
-    const usableW  = pageW - 2 * marginX; // 269mm
-    const fontSize = 9;
-    const cellPad  = 2.5;
+    const pageW    = 210; // portrait A4
+    const usableW  = pageW - 2 * marginX; // 182mm
+    const fontSize = 8;
+    const cellPad  = 2;
 
-    // ── Landscape header ─────────────────────────────────────────────────
+    // ── Header ───────────────────────────────────────────────────────────
     const hY        = 12;
     const supBoxW   = 68;
     const supBoxH   = 7.5;
@@ -3849,49 +3850,49 @@ export default function Page() {
     let cols: ColSpec[];
 
     if (preset === 'financeiro') {
-      const prodW = hasDisc && hasSur ? 60 : hasDisc || hasSur ? 66 : 76;
+      // Produto na Nota absorve a sobra da largura (quebra linha em vez de cortar).
       const baseCols: ColSpec[] = [
-        { header: 'Código',        key: 'codigo',    width: 25 },
-        { header: 'Produto na Nota', key: 'produto', width: prodW },
+        { header: 'Código',        key: 'codigo',    width: 20 },
+        { header: 'Produto na Nota', key: 'produto', width: 0 },
         { header: 'Qtd',           key: 'qtd',       width: 10, halign: 'right' },
-        { header: 'P. Custo',      key: 'adjcost',   width: 20, halign: 'right' },
-        { header: 'Vlr Total',     key: 'vlrtotal',  width: 22, halign: 'right' },
-        ...(hasDisc ? [{ header: 'Desconto',  key: 'disc', width: 18, halign: 'right' as const }] : []),
-        ...(hasSur  ? [{ header: 'Acréscimo', key: 'sur',  width: 18, halign: 'right' as const }] : []),
-        { header: 'P. Venda',      key: 'pvenda',    width: 20, halign: 'right' },
-        { header: 'Markup',        key: 'markup',    width: 18, halign: 'right' },
-        { header: 'Distribuição',  key: 'distribuicao', width: 0, halign: 'right' },
+        { header: 'P. Custo',      key: 'adjcost',   width: 18, halign: 'right' },
+        { header: 'Vlr Total',     key: 'vlrtotal',  width: 20, halign: 'right' },
+        ...(hasDisc ? [{ header: 'Desconto',  key: 'disc', width: 17, halign: 'right' as const }] : []),
+        ...(hasSur  ? [{ header: 'Acréscimo', key: 'sur',  width: 17, halign: 'right' as const }] : []),
+        { header: 'P. Venda',      key: 'pvenda',    width: 18, halign: 'right' },
+        { header: 'Markup',        key: 'markup',    width: 15, halign: 'right' },
+        { header: 'Distrib.',      key: 'distribuicao', width: 16, halign: 'right' },
       ];
-      const fixedW = baseCols.slice(0, -1).reduce((s, c) => s + c.width, 0);
-      baseCols[baseCols.length - 1].width = usableW - fixedW;
+      const fixedW = baseCols.reduce((s, c) => s + c.width, 0);
+      baseCols[1].width = usableW - fixedW;
       cols = baseCols;
     } else if (preset === 'estoque') {
-      const fixedW = 25 + 68 + 35 + 18 + 24 + 29; // = 199
+      const fixedW = 20 + 26 + 13 + 18 + 16 + 12; // = 105 → Produto fica com 77mm
       cols = [
-        { header: 'Código',        key: 'codigo',    width: 25 },
-        { header: 'Produto na Nota', key: 'produto', width: 68 },
-        { header: 'EAN',           key: 'ean',        width: 35 },
-        { header: 'Quantidade',    key: 'qtd',        width: 18, halign: 'right' },
-        { header: 'Preço Venda',   key: 'pvenda',     width: 24, halign: 'right', redHeader: true },
-        { header: 'Distribuição',  key: 'distribuicao', width: usableW - fixedW, halign: 'right', redHeader: true },
-        { header: 'Check',         key: 'check',      width: 29, halign: 'center' },
+        { header: 'Código',        key: 'codigo',    width: 20 },
+        { header: 'Produto na Nota', key: 'produto', width: usableW - fixedW },
+        { header: 'EAN',           key: 'ean',        width: 26 },
+        { header: 'Qtd',           key: 'qtd',        width: 13, halign: 'right' },
+        { header: 'P. Venda',      key: 'pvenda',     width: 18, halign: 'right', redHeader: true },
+        { header: 'Distrib.',      key: 'distribuicao', width: 16, halign: 'right', redHeader: true },
+        { header: 'Check',         key: 'check',      width: 12, halign: 'center' },
       ];
     } else {
       // Personalizado
       const COL_META: Record<string, Omit<ColSpec,'key'>> = {
         codigo:       { header: 'Código',                width: 25 },
         produto:      { header: 'Produto na Nota',       width: 70 },
-        interno:      { header: 'Identificação Interna', width: 50 },
+        interno:      { header: 'Ident. Interna',        width: 50 },
         ean:          { header: 'EAN',                   width: 35 },
         sku:          { header: 'SKU',                   width: 30 },
-        qtd:          { header: 'Quantidade',            width: 18, halign: 'right' },
+        qtd:          { header: 'Qtd',                   width: 14, halign: 'right' },
         adjcost:      { header: 'P. Custo',              width: 20, halign: 'right' },
         vlrtotal:     { header: 'Vlr Total',             width: 22, halign: 'right' },
         disc:         { header: 'Desconto',              width: 18, halign: 'right' },
         sur:          { header: 'Acréscimo',             width: 18, halign: 'right' },
         pvenda:       { header: 'P. Venda',              width: 20, halign: 'right' },
         markup:       { header: 'Markup',                width: 18, halign: 'right' },
-        distribuicao: { header: 'Distribuição',          width: 40, halign: 'right' },
+        distribuicao: { header: 'Distrib.',              width: 20, halign: 'right' },
         check:        { header: 'Check',                 width: 20, halign: 'center' },
       };
       const keys = (layout?.customCols ?? ['codigo','produto','qtd','pvenda','distribuicao']);
@@ -3966,7 +3967,12 @@ export default function Page() {
     // ── autoTable ─────────────────────────────────────────────────────────
     const columnStyles: Record<number, object> = {};
     cols.forEach((c, i) => {
-      columnStyles[i] = { cellWidth: c.width, ...(c.halign ? { halign: c.halign } : {}) };
+      columnStyles[i] = {
+        cellWidth: c.width,
+        ...(c.halign ? { halign: c.halign } : {}),
+        // Na vertical a descrição fica estreita — quebra linha em vez de cortar com "…".
+        ...(c.key === 'produto' || c.key === 'interno' ? { overflow: 'linebreak' } : {}),
+      };
     });
 
     autoTable(doc, {
@@ -13911,6 +13917,15 @@ export default function Page() {
                     onObservationChange={o => setViewingReviewNote(prev => {
                       if (!prev) return prev;
                       const items = [...prev.items]; items[idx] = { ...items[idx], observation: o ?? undefined };
+                      return { ...prev, items };
+                    })}
+                    discrepancy={getItemDiscrepancy(idx, item)}
+                    checkBox={!!item.check_box}
+                    checkShelf={!!item.check_shelf}
+                    onCheckChange={(kind, checked) => setViewingReviewNote(prev => {
+                      if (!prev) return prev;
+                      const items = [...prev.items];
+                      items[idx] = { ...items[idx], ...(kind === 'box' ? { check_box: checked } : { check_shelf: checked }) };
                       return { ...prev, items };
                     })}
                     isTranslation={!!mapping && !!item.product_id && mapping.internal_product_id === item.product_id}

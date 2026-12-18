@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup — Etiquetas (padrão quadrado)</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700;800;900&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root[data-theme="light"] {
+    --backdrop: #8C877A; --modal: #FDFAF0; --modal-border: rgba(0,0,0,0.12);
+    --bar: #FBF35E; --bar-border: #D9CF45; --ink: #1A1A0E; --ink-55: rgba(26,26,10,0.55); --ink-40: rgba(26,26,10,0.40); --ink-25: rgba(26,26,10,0.25);
+    --chip: rgba(0,0,0,0.09); --chip-ink: #1A1A0E;
+    --close-border: rgba(0,0,0,0.14); --close-ink: rgba(0,0,0,0.5);
+    --tabs-strip: #EFE7CD; --tab-shadow: rgba(26,26,10,0.35);
+    --section: #F1EAD3; --line: #E0D8BF; --line-hover: #CFC4A2;
+    --cell: #FFFFFF; --seg: rgba(26,26,10,0.06); --row-line: #B5AA86;
+    --hl-bg: rgba(255,229,0,0.12); --hl-border: #D4C000;
+    --footer: #EFE7CD; --footer-border: #DDD2B0;
+    --label-paper: #FFFFFF;
+  }
+  :root[data-theme="dark"] {
+    --backdrop: #0B0B09; --modal: #1E1E18; --modal-border: rgba(255,255,255,0.08);
+    --bar: #252520; --bar-border: rgba(255,255,255,0.08); --ink: #F2F0E3; --ink-55: rgba(242,240,227,0.55); --ink-40: rgba(242,240,227,0.40); --ink-25: rgba(242,240,227,0.25);
+    --chip: rgba(216,30,30,0.16); --chip-ink: #D81E1E;
+    --close-border: rgba(255,255,255,0.10); --close-ink: rgba(255,255,255,0.4);
+    --tabs-strip: #181814; --tab-shadow: rgba(0,0,0,0.55);
+    --section: #181814; --line: rgba(255,255,255,0.10); --line-hover: rgba(255,255,255,0.20);
+    --cell: #1E1E18; --seg: rgba(242,240,227,0.07); --row-line: rgba(255,255,255,0.10);
+    --hl-bg: rgba(255,229,0,0.06); --hl-border: rgba(255,229,0,0.30);
+    --footer: #181814; --footer-border: rgba(255,255,255,0.08);
+    --label-paper: #FFFFFF;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--backdrop); font-family: 'DM Sans', sans-serif; color: var(--ink); padding: 28px 16px 48px; }
+  .cap { max-width: 1340px; margin: 0 auto 12px; font-size: 12px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; color: rgba(255,255,255,.85); }
+  .row { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; max-width: 1340px; margin: 0 auto; align-items: flex-start; }
+
+  .modal { width: 640px; max-width: 100%; background: var(--modal); border: 1px solid var(--modal-border); box-shadow: 0 25px 50px -12px rgba(0,0,0,.45); display: flex; flex-direction: column; }
+  .bar { height: 48px; padding: 0 12px 0 14px; display: flex; align-items: center; gap: 11px; background: var(--bar); border-bottom: 1px solid var(--bar-border); }
+  .bar .chip { width: 30px; height: 30px; display: grid; place-items: center; background: var(--chip); color: var(--chip-ink); }
+  .bar h4 { font-size: 15px; font-weight: 900; line-height: 1.15; }
+  .bar p { font-size: 10.5px; font-weight: 700; color: var(--ink-55); }
+  .close { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--close-border); color: var(--close-ink); background: none; cursor: pointer; transition: all 130ms; }
+  .close:hover { background: rgba(216,30,30,.09); color: #D81E1E; border-color: rgba(216,30,30,.25); }
+
+  .tabs { display: flex; background: var(--tabs-strip); }
+  .tab { min-width: 120px; height: 32px; padding: 0 14px; display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--bar); border: 1px solid var(--bar-border); border-top: 0; margin-left: -1px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; box-shadow: inset 0 6px 8px -5px var(--tab-shadow); }
+  .tab:first-child { border-left: 0; margin-left: 0; }
+  .tab span.t { opacity: .55; }
+  .tab.on { box-shadow: inset 0 6px 8px -5px var(--tab-shadow), inset 0 -3px 0 #D81E1E; }
+  .tab.on span.t { opacity: 1; }
+  .tab .n { font-size: 9px; font-weight: 900; padding: 1px 6px; border-radius: 99px; background: #D81E1E; color: #fff; }
+
+  .body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 420px; }
+  .section { background: var(--section); border: 1px solid var(--line); }
+  .shead { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #FFEC4D; border-bottom: 1.5px solid #8F7E10; }
+  .shead b { font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; color: rgba(26,26,10,.55); }
+  .shead .cnt { margin-left: auto; font-size: 10px; font-weight: 800; color: rgba(26,26,10,.55); }
+  .shead svg { color: #D81E1E; }
+  .sbody { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
+  label { display: block; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; color: var(--ink-55); margin-bottom: 4px; padding-left: 1px; }
+  .input { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--cell); border: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+  .input.ph { color: var(--ink-25); font-weight: 500; }
+  .input.focus { border-color: #D81E1E; box-shadow: 0 0 0 2px rgba(216,30,30,.12); color: var(--ink); font-weight: 600; }
+  .input .chev { margin-left: auto; opacity: .45; }
+
+  .list > div { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--cell); border: 1px solid var(--row-line); }
+  .list > div + div { border-top: 0; }
+  .list .hl { background: var(--hl-bg); }
+  .pname { flex: 1; min-width: 0; }
+  .pname p { font-size: 12.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pname small { display: block; font-family: 'DM Mono', monospace; font-size: 10.5px; color: var(--ink-40); margin-top: 1px; }
+  .seg { display: flex; gap: 2px; padding: 2px; background: var(--seg); border: 1px solid var(--line); }
+  .seg i { font-style: normal; padding: 0 8px; height: 24px; display: flex; align-items: center; gap: 5px; font-size: 9px; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-55); }
+  .seg i.on { background: #D81E1E; color: #fff; }
+  .qty { width: 42px; height: 30px; text-align: center; border: 1px solid var(--line); background: var(--cell); font-size: 13px; font-weight: 800; display: grid; place-items: center; }
+  .stepper { display: flex; align-items: center; border: 1px solid var(--line); background: var(--cell); }
+  .stepper span { width: 24px; height: 26px; display: grid; place-items: center; color: var(--ink-55); font-weight: 900; }
+  .stepper b { width: 30px; text-align: center; font-size: 11.5px; font-weight: 800; border-left: 1px solid var(--line); border-right: 1px solid var(--line); line-height: 26px; }
+  .add { width: 30px; height: 30px; display: grid; place-items: center; background: #D81E1E; color: #fff; }
+  .ico { width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid var(--line); background: var(--cell); color: var(--ink-55); position: relative; }
+  .ico.del { color: #D81E1E; border-color: rgba(216,30,30,.25); background: rgba(216,30,30,.06); }
+  .ico .dot { position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 99px; background: #D81E1E; }
+  .badge { font-size: 8px; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; padding: 2px 5px; background: rgba(212,192,0,.25); color: #7A6A00; margin-left: 6px; vertical-align: 1px; }
+  :root[data-theme="dark"] .badge { background: rgba(255,229,0,.18); color: #FFE500; }
+  .sw { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); background: var(--cell); height: 26px; }
+  .sw.on { border-color: var(--hl-border); background: var(--hl-bg); }
+  .sw em { font-style: normal; font-size: 9px; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; }
+  .sw .track { width: 26px; height: 14px; background: rgba(0,0,0,.18); position: relative; }
+  .sw.on .track { background: #D81E1E; }
+  .sw .track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; background: #fff; }
+  .sw.on .track::after { left: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; background: var(--hl-bg); border: 1px solid var(--row-line); border-top: 0; }
+  .chips span { display: flex; gap: 6px; align-items: center; padding: 3px 7px; border: 1px solid var(--line); background: var(--cell); font-size: 10.5px; font-weight: 700; }
+  .chips span em { font-style: normal; font-size: 8.5px; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-40); }
+  .chips span.miss { border-color: rgba(216,30,30,.55); color: #B91818; background: rgba(200,26,26,.05); }
+  :root[data-theme="dark"] .chips span.miss { color: #F87171; }
+  .chips a { margin-left: auto; font-size: 10.5px; font-weight: 800; text-decoration: underline; text-underline-offset: 2px; align-self: center; }
+
+  .hint { font-size: 10.5px; font-weight: 600; color: var(--ink-40); display: flex; gap: 6px; align-items: center; }
+  .summary { display: flex; justify-content: space-between; align-items: center; padding: 9px 10px; border: 1px solid var(--hl-border); background: var(--hl-bg); font-size: 12px; font-weight: 800; }
+  .summary u { font-size: 11px; text-underline-offset: 2px; }
+
+  .previews { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .pv { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .pv small { font-family: 'DM Mono', monospace; font-size: 10px; font-weight: 500; color: var(--ink-40); }
+  .lbl { width: 128px; height: 128px; background: var(--label-paper); border: 1px solid #D6D0BC; box-shadow: 0 1px 2px rgba(0,0,0,.08); padding: 8px; display: flex; flex-direction: column; justify-content: space-between; color: #111; }
+  .lbl b { font-size: 10px; font-weight: 800; line-height: 1.15; }
+  .lbl .bc { height: 34px; background: repeating-linear-gradient(90deg, #111 0 1px, transparent 1px 3px, #111 3px 5px, transparent 5px 6px); }
+  .lbl .ean { font-family: 'DM Mono', monospace; font-size: 8px; text-align: center; }
+  .lbl.half { padding: 0; }
+  .lbl.half > div { flex: 1; padding: 5px 8px; display: flex; flex-direction: column; justify-content: space-between; }
+  .lbl.half > div + div { border-top: 1px dashed #bbb; }
+  .lbl.half .bc { height: 18px; }
+  .lbl.quad { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .lbl.quad .bc { height: 100%; }
+
+  .footer { padding: 10px 14px; display: flex; align-items: center; gap: 8px; background: var(--footer); border-top: 1px solid var(--footer-border); }
+  .btn { height: 36px; padding: 0 18px; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; border: 1px solid var(--line); background: var(--cell); color: var(--ink); }
+  .btn.first { margin-left: auto; }
+  .btn.primary { background: #D81E1E; color: #fff; border-color: #D81E1E; }
+  .note { max-width: 1340px; margin: 22px auto 0; color: rgba(255,255,255,.85); font-size: 12.5px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+  <symbol id="printer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+</svg>
+
+<p class="cap">Etiquetas — aba Seleção &nbsp;·&nbsp; aba Visualização</p>
+<div class="row">
+
+  <!-- ───────── SELEÇÃO ───────── -->
+  <div class="modal">
+    <div class="bar">
+      <div class="chip"><svg width="15" height="15"><use href="#tag"/></svg></div>
+      <div><h4>Etiquetas</h4><p>Elgin L42 Pro Full — impressão térmica</p></div>
+      <button class="close"><svg width="15" height="15"><use href="#x"/></svg></button>
+    </div>
+    <div class="tabs">
+      <div class="tab on"><span class="t">Seleção</span></div>
+      <div class="tab"><span class="t">Visualização</span><span class="n">7</span></div>
+    </div>
+    <div class="body">
+      <div class="section">
+        <div class="shead"><svg width="12" height="12"><use href="#search"/></svg><b>Adicionar à fila</b></div>
+        <div class="sbody">
+          <div class="grid2">
+            <div><label>Modelo de etiqueta</label><div class="input">Produto 40×40 <svg class="chev" width="14" height="14"><use href="#chev"/></svg></div></div>
+            <div><label>Buscar produto</label><div class="input focus"><svg width="14" height="14" style="opacity:.4"><use href="#search"/></svg>copo</div></div>
+          </div>
+          <div class="list">
+            <div>
+              <div class="pname"><p>Copo Americano 190ml Nadir</p><small>EAN 7891155012345 · SKU 10234</small></div>
+              <div class="seg"><i class="on">Inteira</i><i>Metade</i><i>Código</i></div>
+              <div class="qty">2</div>
+              <div class="add"><svg width="15" height="15"><use href="#plus"/></svg></div>
+            </div>
+            <div>
+              <div class="pname"><p>Copo Long Drink Acrílico 350ml Sortido</p><small>EAN 7898954310021</small></div>
+              <div class="seg"><i>Inteira</i><i class="on">Metade</i><i>Código</i></div>
+              <div class="qty">4</div>
+              <div class="add"><svg width="15" height="15"><use href="#plus"/></svg></div>
+            </div>
+            <div>
+              <div class="pname"><p>Copo Descartável 200ml c/100</p><small>SKU 88120</small></div>
+              <div class="seg"><i class="on">Inteira</i><i>Metade</i><i>Código</i></div>
+              <div class="qty">1</div>
+              <div class="add"><svg width="15" height="15"><use href="#plus"/></svg></div>
+            </div>
+          </div>
+          <p class="hint">Metade corta a etiqueta ao meio na horizontal (duas de 40×20mm) · Código imprime 4 códigos de barras, sem descrição</p>
+        </div>
+      </div>
+      <div class="summary"><span><b>3</b> produtos na fila · <b>7</b> etiquetas</span><u>Ver na Visualização</u></div>
+    </div>
+    <div class="footer">
+      <button class="btn first">Cancelar</button>
+      <button class="btn"><svg width="14" height="14"><use href="#send"/></svg>Enviar</button>
+      <button class="btn primary"><svg width="14" height="14"><use href="#printer"/></svg>Imprimir 7 etiquetas</button>
+    </div>
+  </div>
+
+  <!-- ───────── VISUALIZAÇÃO ───────── -->
+  <div class="modal">
+    <div class="bar">
+      <div class="chip"><svg width="15" height="15"><use href="#tag"/></svg></div>
+      <div><h4>Etiquetas</h4><p>Elgin L42 Pro Full — impressão térmica</p></div>
+      <button class="close"><svg width="15" height="15"><use href="#x"/></svg></button>
+    </div>
+    <div class="tabs">
+      <div class="tab"><span class="t">Seleção</span></div>
+      <div class="tab on"><span class="t">Visualização</span><span class="n">7</span></div>
+    </div>
+    <div class="body">
+      <div class="section">
+        <div class="shead"><svg width="12" height="12"><use href="#eye"/></svg><b>Prévia</b><span class="cnt">Produto 40×40</span></div>
+        <div class="sbody">
+          <div class="previews">
+            <div class="pv"><label>Inteira</label><div class="lbl"><b>COPO AMERICANO 190ML NADIR</b><div class="bc"></div><div class="ean">7891155012345</div></div><small>40 × 40mm</small></div>
+            <div class="pv"><label>Metade</label><div class="lbl half"><div><b>COPO LONG DRINK 350ML</b><div class="bc"></div></div><div><b>COPO LONG DRINK 350ML</b><div class="bc"></div></div></div><small>2 × 40 × 20mm</small></div>
+            <div class="pv"><label>Código</label><div class="lbl quad"><div class="bc"></div><div class="bc"></div><div class="bc"></div><div class="bc"></div></div><small>4 códigos · 40 × 40mm</small></div>
+          </div>
+        </div>
+      </div>
+      <div class="section">
+        <div class="shead"><svg width="12" height="12"><use href="#list"/></svg><b>Produtos selecionados para impressão</b><span class="cnt">3 · 7 etiquetas</span></div>
+        <div class="sbody">
+          <div>
+            <div class="list">
+              <div class="hl">
+                <div class="pname"><p>Copo Americano 190ml<span class="badge">Editado</span></p></div>
+                <div class="seg"><i class="on">Inteira</i><i>Metade</i><i>Código</i></div>
+                <div class="stepper"><span>−</span><b>2</b><span>+</span></div>
+                <div class="sw on"><em>Info</em><span class="track"></span></div>
+                <div class="ico"><svg width="13" height="13"><use href="#pencil"/></svg><span class="dot"></span></div>
+                <div class="ico del"><svg width="12" height="12"><use href="#x"/></svg></div>
+              </div>
+            </div>
+            <div class="chips"><span><em>Fab</em>Nadir Figueiredo</span><span><em>CNPJ</em><span style="font-family:'DM Mono',monospace;font-size:10px">61.067.161/0001-97</span></span><span class="miss"><em>Origem</em>sem dado</span><a>Editar</a></div>
+            <div class="list">
+              <div style="border-top:0">
+                <div class="pname"><p>Copo Long Drink Acrílico 350ml Sortido</p></div>
+                <div class="seg"><i>Inteira</i><i class="on">Metade</i><i>Código</i></div>
+                <div class="stepper"><span>−</span><b>4</b><span>+</span></div>
+                <div class="sw"><em style="opacity:.6">Info</em><span class="track"></span></div>
+                <div class="ico"><svg width="13" height="13"><use href="#pencil"/></svg></div>
+                <div class="ico del"><svg width="12" height="12"><use href="#x"/></svg></div>
+              </div>
+              <div>
+                <div class="pname"><p>Copo Descartável 200ml c/100</p></div>
+                <div class="seg"><i class="on">Inteira</i><i>Metade</i><i>Código</i></div>
+                <div class="stepper"><span>−</span><b>1</b><span>+</span></div>
+                <div class="sw"><em style="opacity:.6">Info</em><span class="track"></span></div>
+                <div class="ico"><svg width="13" height="13"><use href="#pencil"/></svg></div>
+                <div class="ico del"><svg width="12" height="12"><use href="#x"/></svg></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="footer">
+      <button class="btn first">Cancelar</button>
+      <button class="btn"><svg width="14" height="14"><use href="#send"/></svg>Enviar</button>
+      <button class="btn primary"><svg width="14" height="14"><use href="#printer"/></svg>Imprimir 7 etiquetas</button>
+    </div>
+  </div>
+</div>
+
+<p class="note">
+  <b>O que muda:</b> cantos retos; barra de título de 48px igual aos modais de Fornecedor/Fabricante; abas penduradas quadradas com traço vermelho;
+  conteúdo agrupado em seções com cabeçalho amarelo (#FFEC4D); seletor Inteira/Metade/Código e botão "+" em vermelho;
+  rodapé creme com Cancelar · Enviar/Salvar · Imprimir. A lógica e as prévias das etiquetas não mudam.<br>
+  Os sub-modais (Editar etiqueta, Informações adicionais e Fila de impressão) seguem o mesmo padrão.
+</p>
+</body>
+</html>
