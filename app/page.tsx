@@ -4519,7 +4519,9 @@ export default function Page() {
   const openReviewNoteWithLock = useCallback(async (note: ReviewNote, onOpened?: () => void) => {
     if (colaboradorReadyRef.current) await colaboradorReadyRef.current;
     const isExisting = reviewNotes.some(n => n.id === note.id);
-    if (!isExisting || !colaboradorId) {
+    // Níveis inferiores não editam o JSON da nota, então não disputam o lock de nota: abrem
+    // direto para conferir (o admin continua travando a nota enquanto edita os dados).
+    if (!isExisting || !colaboradorId || !isAdminRole) {
       openReviewNoteForEditing(note);
       onOpened?.();
       return;
@@ -4554,7 +4556,7 @@ export default function Page() {
     } finally {
       setCheckingNoteLock(false);
     }
-  }, [reviewNotes, colaboradorId, colaboradorNome, openReviewNoteForEditing]);
+  }, [reviewNotes, colaboradorId, colaboradorNome, openReviewNoteForEditing, isAdminRole]);
 
   // Reconsulta o lock da nota aberta (botão "Verificar novamente" no overlay de bloqueio).
   const recheckNoteLock = useCallback(async () => {
@@ -5694,7 +5696,8 @@ export default function Page() {
   const persistNoteRef = useRef(persistNote);
   useEffect(() => { persistNoteRef.current = persistNote; }, [persistNote]);
   useEffect(() => {
-    if (!viewingReviewNote || !colaboradorId || noteLockBlockedBy) return;
+    // Só o admin mantém o lock e o autosave da nota (o JSON só é gravado por ele).
+    if (!viewingReviewNote || !colaboradorId || noteLockBlockedBy || !isAdminRole) return;
     const noteId = viewingReviewNote.id;
     const tick = async () => {
       supabase.from('review_notes').update({ locked_at: new Date().toISOString() }).eq('id', noteId).eq('locked_by_id', colaboradorId).then(() => {});
@@ -5706,7 +5709,7 @@ export default function Page() {
     };
     const intervalId = setInterval(tick, NOTE_LOCK_HEARTBEAT_MS);
     return () => clearInterval(intervalId);
-  }, [viewingReviewNote?.id, colaboradorId, noteLockBlockedBy]);
+  }, [viewingReviewNote?.id, colaboradorId, noteLockBlockedBy, isAdminRole]);
 
   // Libera o lock com navigator.sendBeacon se a aba fechar/atualizar — um fetch normal
   // pode ser cancelado nesse momento, o beacon é a única forma confiável de garantir o
