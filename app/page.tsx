@@ -636,6 +636,9 @@ export default function Page() {
   // (tabela usuarios → hr_employees), carregado uma vez no mount.
   const [colaboradorId, setColaboradorId] = useState<string | null>(null);
   const [colaboradorNome, setColaboradorNome] = useState<string | null>(null);
+  // Papel do usuário logado (tabela usuarios). Sem registro = tratado como admin.
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const isAdminRole = userRole === null || userRole === 'admin';
   const colaboradorReadyRef = useRef<Promise<void> | null>(null);
   // Preenchido quando a nota aberta está travada por outra pessoa — dispara o overlay
   // de bloqueio por cima do conteúdo (em vez de desabilitar cada campo individualmente).
@@ -1740,6 +1743,37 @@ export default function Page() {
     if (data) setAppNotifications(data as AppNotification[]);
   };
 
+  // Estado por item (review_note_items): escreve só na linha do item, nunca no JSON da nota.
+  const upsertNoteItemStates = async (noteId: string, rows: Array<{ item_idx: number } & Record<string, any>>) => {
+    if (rows.length === 0) return;
+    const now = new Date().toISOString();
+    const { error } = await supabase.from('review_note_items')
+      .upsert(rows.map(r => ({ note_id: noteId, updated_at: now, ...r })), { onConflict: 'note_id,item_idx' });
+    if (error) throw error;
+  };
+
+  // Mescla as linhas de estado nos itens da nota (sem as linhas, devolve os itens como estão).
+  const mergeItemStates = (items: any[], rows?: Map<number, any>) => {
+    if (!rows || rows.size === 0) return items ?? [];
+    return (items ?? []).map((it: any, idx: number) => {
+      const r = rows.get(idx);
+      if (!r) return it;
+      return {
+        ...it,
+        stage: r.stage,
+        check_box: r.check_box,
+        check_shelf: r.check_shelf,
+        flags: r.flags ?? [],
+        sent_by_name: r.sent_by_name,
+        sent_at: r.sent_at,
+        discrepancy: r.discrepancy ?? it.discrepancy ?? null,
+      };
+    });
+  };
+
+  const countOpenFlags = (items: any[] = []) =>
+    items.reduce((sum: number, it: any) => sum + (it.flags ?? []).filter((f: any) => !f.resolvida).length, 0);
+
   const fetchReviewNotes = async () => {
     const { data } = await supabase
       .from('review_notes')
@@ -1748,11 +1782,30 @@ export default function Page() {
       .order('created_at', { ascending: false })
       .limit(300);
     if (data) {
-      setReviewNotes(data.map((n: any) => ({
+      const ids = data.map((n: any) => n.id);
+      const { data: stateRows } = ids.length
+        ? await supabase.from('review_note_items').select('*').in('note_id', ids)
+        : { data: [] as any[] };
+      const rowsByNote = new Map<string, Map<number, any>>();
+      (stateRows ?? []).forEach((r: any) => {
+        if (!rowsByNote.has(r.note_id)) rowsByNote.set(r.note_id, new Map());
+        rowsByNote.get(r.note_id)!.set(r.item_idx, r);
+      });
+      // Níveis inferiores só veem notas com ao menos um item enviado para conferência.
+      let role: string | null = null;
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { data: me } = await supabase.from('usuarios').select('role').eq('auth_user_id', user.id).maybeSingle();
+        role = me?.role ?? null;
+      }
+      const isAdmin = role === null || role === 'admin';
+      const visible = data.filter((n: any) => isAdmin
+        || [...(rowsByNote.get(n.id)?.values() ?? [])].some((r: any) => r.stage === 'conferencia'));
+      setReviewNotes(visible.map((n: any) => ({
         id: n.id,
         timestamp: n.timestamp_label,
         fileName: n.file_name,
-        items: n.items,
+        items: mergeItemStates(n.items, rowsByNote.get(n.id)),
         itemCount: n.item_count,
         verifiedCount: n.verified_count,
         approved: n.approved ?? false,
@@ -2214,11 +2267,64 @@ export default function Page() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
       const { data } = await supabase.from('usuarios').select('role').eq('auth_user_id', user.id).maybeSingle();
+      setUserRole(data?.role ?? null);
       setCanManageManufacturers(data?.role === 'admin' || data?.role === 'gerente');
     })();
   }, []);
 
+  // Grava um campo de estado de um item (linha de review_note_items) e espelha na tela.
+  const updateItemState = (idx: number, patch: Record<string, any>) => {
+    if (!viewingReviewNote) return;
+    const noteId = viewingReviewNote.id;
+    setViewingReviewNote(prev => {
+      if (!prev || prev.id !== noteId || !prev.items[idx]) return prev;
+      const items = [...prev.items];
+      items[idx] = { ...items[idx], ...patch };
+      return { ...prev, items };
+    });
+    upsertNoteItemStates(noteId, [{ item_idx: idx, ...patch }]).catch((err: any) =>
+      setNotification({ type: 'error', message: err?.message || 'Erro ao salvar o item.' }));
+  };
+
+  // Realtime: mudanças feitas por outro usuário na nota aberta chegam aqui e atualizam a tela.
+  const viewingNoteId = viewingReviewNote?.id ?? null;
+  useEffect(() => {
+    if (!viewingNoteId) return;
+    const channel = supabase
+      .channel(`review-note-items-${viewingNoteId}`)
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'review_note_items', filter: `note_id=eq.${viewingNoteId}`,
+      }, (payload: any) => {
+        const row = payload.new;
+        if (!row || row.item_idx === undefined || row.item_idx === null) return;
+        const idx = Number(row.item_idx);
+        setViewingReviewNote(prev => {
+          if (!prev || prev.id !== viewingNoteId || !prev.items[idx]) return prev;
+          const items = [...prev.items];
+          items[idx] = {
+            ...items[idx],
+            stage: row.stage,
+            check_box: row.check_box,
+            check_shelf: row.check_shelf,
+            flags: row.flags ?? [],
+            sent_by_name: row.sent_by_name,
+            sent_at: row.sent_at,
+            discrepancy: row.discrepancy ?? null,
+          };
+          return { ...prev, items };
+        });
+        setViewingNoteDiscrepancies(prev => (idx < prev.length ? prev.map((d, i) => (i === idx ? (row.discrepancy ?? null) : d)) : prev));
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [viewingNoteId]);
+
   const handleApproveNote = async (noteId: string) => {
+    const noteToApprove = reviewNotes.find(n => n.id === noteId);
+    if (noteToApprove && countOpenFlags(noteToApprove.items) > 0) {
+      setNotification({ type: 'error', message: 'Há divergências de preço/conversão em aberto. Resolva-as antes de aprovar a nota.' });
+      return;
+    }
     await supabase.from('review_notes').update({ approved: true, status: 'aprovada' }).eq('id', noteId);
     setReviewNotes(prev => prev.map(n => n.id === noteId ? { ...n, approved: true, status: 'aprovada' } : n));
 
@@ -5172,7 +5278,9 @@ export default function Page() {
           }
         }
       }
-      await persistNote();
+      // Níveis inferiores não gravam o JSON da nota (só o estado por item, que já foi salvo):
+      // regravar a nota inteira poderia apagar a edição do admin.
+      if (isAdminRole) await persistNote();
     } catch (err: any) {
       setNotification({ type: 'error', message: err?.message || 'Erro ao salvar a nota.' });
     } finally {
@@ -5415,6 +5523,9 @@ export default function Page() {
     const updatedVerifiedCount = viewingNoteVerified.filter(Boolean).length;
     const status = nextStatus;
     const approved = status === 'aprovada';
+    if (approved && countOpenFlags(updatedItems) > 0) {
+      throw new Error('Há divergências de preço/conversão em aberto. Resolva-as antes de aprovar a nota.');
+    }
     const { error: saveError } = await supabase.from('review_notes').upsert({
       id: viewingReviewNote.id,
       timestamp_label: viewingReviewNote.timestamp,
@@ -5435,6 +5546,16 @@ export default function Page() {
       updated_at: new Date().toISOString(),
     });
     if (saveError) throw saveError;
+    // Estado por item (conferência, flags, checks, falta/sobra) vai para review_note_items —
+    // o admin grava o estado que tem em tela, que já vem mesclado com a tabela.
+    await upsertNoteItemStates(viewingReviewNote.id, updatedItems.map((it: any, idx: number) => ({
+      item_idx: idx,
+      stage: it.stage ?? 'edicao',
+      discrepancy: it.discrepancy ?? null,
+      check_box: !!it.check_box,
+      check_shelf: !!it.check_shelf,
+      flags: it.flags ?? [],
+    })));
     // Espelha os códigos adicionais digitados no item da nota para product_ean_codes —
     // sem isso o produto vinculado (item.product_id) fica com o código só dentro do JSON
     // da nota, e o desktop (que lê exclusivamente product_ean_codes) nunca enxerga o código
@@ -13964,12 +14085,13 @@ export default function Page() {
                     onUpdateRegisteredPrice={isOwnerCtx ? () => handleQuickEditUpdateRegisteredPrice(idx) : undefined}
                     checkBox={!!item.check_box}
                     checkShelf={!!item.check_shelf}
-                    onCheckChange={(kind, checked) => setViewingReviewNote(prev => {
-                      if (!prev) return prev;
-                      const items = [...prev.items];
-                      items[idx] = { ...items[idx], ...(kind === 'box' ? { check_box: checked } : { check_shelf: checked }) };
-                      return { ...prev, items };
-                    })}
+                    onCheckChange={(kind, checked) => updateItemState(idx, kind === 'box' ? { check_box: checked } : { check_shelf: checked })}
+                    stage={item.stage === 'conferencia' ? 'conferencia' : 'edicao'}
+                    flags={item.flags ?? []}
+                    isAdmin={isAdminRole}
+                    onSendToConference={() => updateItemState(idx, { stage: 'conferencia', sent_by_name: colaboradorNome, sent_at: new Date().toISOString() })}
+                    onAddFlag={(tipo, texto) => updateItemState(idx, { flags: [...(item.flags ?? []), { tipo, texto, por: colaboradorNome, em: new Date().toISOString(), resolvida: false }] })}
+                    onResolveFlag={i => updateItemState(idx, { flags: (item.flags ?? []).map((f: any, j: number) => (j === i ? { ...f, resolvida: true, resolvida_por: colaboradorNome, resolvida_em: new Date().toISOString() } : f)) })}
                     isTranslation={!!mapping && !!item.product_id && mapping.internal_product_id === item.product_id}
                     eanMatches={item.product_id ? [] : findProductsByExactEan(itemEan)}
                     searchProducts={searchProductsForLink}
@@ -14398,6 +14520,7 @@ export default function Page() {
                       disregarded: discrepancyDisregarded,
                     };
                     setViewingNoteDiscrepancies(updated);
+                    updateItemState(discrepancyModalIdx, { discrepancy: updated[discrepancyModalIdx] });
                     setDiscrepancyModalIdx(null);
                   };
 
@@ -14406,6 +14529,7 @@ export default function Page() {
                     while (updated.length <= discrepancyModalIdx) updated.push(null);
                     updated[discrepancyModalIdx] = null;
                     setViewingNoteDiscrepancies(updated);
+                    updateItemState(discrepancyModalIdx, { discrepancy: null });
                     setDiscrepancyModalIdx(null);
                   };
 

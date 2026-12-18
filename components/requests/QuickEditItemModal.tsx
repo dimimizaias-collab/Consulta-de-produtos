@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
   X, Zap, Lock, ArrowRight, ArrowLeft, Copy, Check, Search, Plus, CheckCircle2, Layers, Truck, Pencil, Loader2,
-  CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle, ArrowLeftRight, CloudUpload,
+  CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle, ArrowLeftRight, CloudUpload, Flag, Send,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
@@ -36,6 +36,18 @@ export const OBSERVATION_REASONS: { key: ItemObservationReason; label: string }[
 ];
 export const observationReasonLabel = (r: ItemObservationReason | undefined) =>
   OBSERVATION_REASONS.find(o => o.key === r)?.label || 'Observação';
+
+/** Divergência de preço ou de conversão sinalizada por quem confere; o admin resolve. */
+export type ItemFlagType = 'preco' | 'conversao';
+export interface ItemFlag {
+  tipo: ItemFlagType;
+  texto: string;
+  por: string | null;
+  em: string;
+  resolvida: boolean;
+  resolvida_por?: string | null;
+  resolvida_em?: string | null;
+}
 
 interface QuickEditItemModalProps {
   /** Outro modal (vínculo, distribuição, editar produto…) aberto por cima — desliga os atalhos deste. */
@@ -87,6 +99,14 @@ interface QuickEditItemModalProps {
   checkBox: boolean;
   checkShelf: boolean;
   onCheckChange: (kind: 'box' | 'shelf', checked: boolean) => void;
+  /** Estágio do item: 'edicao' (com o admin) ou 'conferencia' (enviado aos níveis inferiores). */
+  stage: 'edicao' | 'conferencia';
+  flags: ItemFlag[];
+  /** Só o admin edita os dados do produto; os demais conferem (falta, sobra, checks, flags). */
+  isAdmin: boolean;
+  onSendToConference: () => void;
+  onAddFlag: (tipo: ItemFlagType, texto: string) => void;
+  onResolveFlag: (i: number) => void;
   isTranslation: boolean;
   eanMatches: QuickEditProduct[];
   searchProducts: (q: string) => QuickEditProduct[];
@@ -296,6 +316,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
     cost, adjCost, hasAdj, itemTotal, companyId, sellPrice, suggestedPrice, distribTotal,
     linkedProduct, hasMapping, isTranslation, eanMatches, searchProducts,
     observation, openObservation, userName, discrepancy, checkBox, checkShelf, registeredPrice,
+    stage, flags, isAdmin,
   } = props;
 
   // Conversão: a unidade do fornecedor difere da da nota, ou o multiplicador não é 1.
@@ -315,6 +336,13 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
   const [blockedMsg, setBlockedMsg] = useState(false);
   const [copied, setCopied] = useState(false);
   const [priceBusy, setPriceBusy] = useState(false);
+  const [flagDraft, setFlagDraft] = useState<{ tipo: ItemFlagType; texto: string } | null>(null);
+  useEffect(() => { setFlagDraft(null); }, [index]);
+  const saveFlag = () => {
+    if (!flagDraft || !flagDraft.texto.trim()) return;
+    props.onAddFlag(flagDraft.tipo, flagDraft.texto.trim());
+    setFlagDraft(null);
+  };
   // Preço da nota diferente do cadastro → botão de atualizar. Igual → confirmação verde.
   const priceInSync = !!linkedProduct && sellPrice > 0 && props.registeredPrice !== null
     && Math.abs(sellPrice - props.registeredPrice) <= 0.005;
@@ -551,7 +579,55 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
 
         <div className="overflow-y-auto">
           <motion.div key={index} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.14 }}>
+            {/* Divergências de preço/conversão — visível a todos; o admin resolve */}
+            <div className="flex flex-wrap items-center gap-2 pl-[17px] pr-3.5 py-2 bg-white dark:bg-[#1E1E18] border-b border-[#E6DDC2] dark:border-white/[0.08]">
+              <span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#1A1A0E]/45 dark:text-[#F2F0E3]/40">Divergências</span>
+              {(['preco', 'conversao'] as ItemFlagType[]).map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setFlagDraft(flagDraft?.tipo === t ? null : { tipo: t, texto: '' })}
+                  className={cn('h-7 px-2.5 inline-flex items-center gap-1.5 border text-[11px] font-extrabold transition-colors',
+                    flagDraft?.tipo === t ? 'bg-amber-400/25 border-amber-500/60 text-amber-900 dark:text-amber-200' : 'border-amber-500/45 text-amber-800 dark:text-amber-300 hover:bg-amber-400/15')}
+                >
+                  <Flag size={11} strokeWidth={2.6} /> {t === 'preco' ? 'Preço errado' : 'Conversão errada'}
+                </button>
+              ))}
+              {flags.map((f, i) => (
+                <span
+                  key={i}
+                  title={`${f.por ?? '—'} · ${fmtObsDate(f.em)}${f.resolvida ? ` · resolvida por ${f.resolvida_por ?? '—'}` : ''}`}
+                  className={cn('inline-flex items-center gap-1.5 px-2 py-0.5 border text-[11px] font-bold',
+                    f.resolvida ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400 line-through'
+                      : 'border-amber-500/50 bg-amber-400/10 text-amber-900 dark:text-amber-200')}
+                >
+                  {f.tipo === 'preco' ? 'Preço' : 'Conversão'}: {f.texto}
+                  {!f.resolvida && isAdmin && (
+                    <button type="button" onClick={() => props.onResolveFlag(i)} className="text-[10px] font-black uppercase not-italic underline underline-offset-2 hover:text-emerald-700 dark:hover:text-emerald-400">
+                      resolver
+                    </button>
+                  )}
+                </span>
+              ))}
+              {flagDraft && (
+                <div className="flex items-center gap-1.5 ml-auto w-full md:w-auto">
+                  <input
+                    autoFocus
+                    value={flagDraft.texto}
+                    onChange={e => setFlagDraft({ ...flagDraft, texto: e.target.value })}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveFlag(); } if (e.key === 'Escape') setFlagDraft(null); }}
+                    placeholder={flagDraft.tipo === 'preco' ? 'Ex.: preço da nota diferente da etiqueta' : 'Ex.: caixa vem com 12, não 10'}
+                    className="h-7 flex-1 md:w-[320px] px-2 border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-[12px] font-semibold outline-none focus:border-[#D81E1E]"
+                  />
+                  <button type="button" onClick={saveFlag} disabled={!flagDraft.texto.trim()} className="h-7 px-2.5 bg-[#FFE500] border border-[#D4C000] text-[11px] font-black text-[#1A1A0E] disabled:opacity-40">
+                    Salvar
+                  </button>
+                </div>
+              )}
+            </div>
+
             {/* Parte superior: identificação do item na nota */}
+            <fieldset disabled={!isAdmin} className="contents">
             <div className="grid grid-cols-2 md:grid-cols-[34px_minmax(0,1fr)_140px_180px] gap-x-3 gap-y-2.5 items-end px-3.5 pt-3 pb-3.5 bg-white dark:bg-[#1E1E18] border-b border-[#E6DDC2] dark:border-white/[0.08]">
               {/* Observação do item — no lugar do antigo ícone de documento */}
               <div className="hidden md:block">
@@ -1086,6 +1162,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
                 </div>
               </div>
             </div>
+            </fieldset>
           </motion.div>
         </div>
 
@@ -1119,6 +1196,21 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
             <Printer size={14} strokeWidth={2.4} />
             <span className="hidden sm:inline">Etiqueta</span>
           </button>
+
+          {isAdmin && (stage === 'conferencia' ? (
+            <span className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3 border border-emerald-500/50 bg-emerald-500/[0.14] text-[12px] font-extrabold text-emerald-700 dark:text-emerald-400" title="Produto enviado para conferência">
+              <CheckCircle2 size={14} strokeWidth={2.6} /> Na conferência
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={props.onSendToConference}
+              title="Finalizar a edição deste produto e enviá-lo para conferência dos níveis inferiores"
+              className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3 border border-[#1A1A0E] dark:border-[#F2F0E3] bg-[#1A1A0E] dark:bg-[#F2F0E3] text-[#FFE500] dark:text-[#1E1E18] text-[12px] font-extrabold transition-colors active:scale-[0.97]"
+            >
+              <Send size={13} strokeWidth={2.6} /> Enviar p/ conferência
+            </button>
+          ))}
 
           {([
             { kind: 'box' as const, label: 'Conf. caixa', title: 'Marcar quando as quantidades que vieram na caixa foram conferidas', icon: Package, on: checkBox },
