@@ -5093,6 +5093,26 @@ export default function Page() {
     setViewingNoteMeasureConverted(prev => { const u = [...prev]; u[idx] = mult !== 1; return u; });
   };
 
+  // Grava o preço de venda da nota direto no cadastro do produto (sem aprovar a nota inteira).
+  // Só na visão da empresa dona — a loja extra tem preço próprio em product_company_stock.
+  const handleQuickEditUpdateRegisteredPrice = async (idx: number) => {
+    if (!viewingReviewNote) return;
+    const item = viewingReviewNote.items[idx];
+    if (!item?.product_id) return;
+    const price = Number(viewingNoteSellPrices[idx] ?? item.product_price) || 0;
+    if (!(price > 0)) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const { error } = await supabase.from('products')
+      .update({ price, price_received_date: today })
+      .eq('id', item.product_id);
+    if (error) {
+      setNotification({ type: 'error', message: error.message || 'Erro ao atualizar o preço no cadastro.' });
+      return;
+    }
+    setProducts(prev => prev.map(p => (p.id === item.product_id ? { ...p, price, price_received_date: today } : p)));
+    setNotification({ type: 'success', message: `Preço de venda atualizado no cadastro: R$ ${price.toFixed(2).replace('.', ',')}` });
+  };
+
   // Desfaz a conversão de medida deste item: volta à unidade, quantidade e preço por unidade da
   // nota. Não apaga a medida cadastrada no produto (tradução permanente) — só vale para este item.
   const handleQuickEditRevert = (idx: number) => {
@@ -13940,6 +13960,8 @@ export default function Page() {
                     })}
                     discrepancy={getItemDiscrepancy(idx, item)}
                     onRevertConversion={() => handleQuickEditRevert(idx)}
+                    registeredPrice={linked ? Number(linked.price) || 0 : null}
+                    onUpdateRegisteredPrice={isOwnerCtx ? () => handleQuickEditUpdateRegisteredPrice(idx) : undefined}
                     checkBox={!!item.check_box}
                     checkShelf={!!item.check_shelf}
                     onCheckChange={(kind, checked) => setViewingReviewNote(prev => {

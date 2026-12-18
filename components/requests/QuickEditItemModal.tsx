@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
   X, Zap, Lock, ArrowRight, ArrowLeft, Copy, Check, Search, Plus, CheckCircle2, Layers, Truck, Pencil, Loader2,
-  CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle, ArrowLeftRight,
+  CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle, ArrowLeftRight, CloudUpload,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
@@ -77,6 +77,10 @@ interface QuickEditItemModalProps {
   onObservationChange: (o: ItemObservation | null) => void;
   /** Desfaz a conversão de medida deste item (volta à unidade/quantidade da nota). */
   onRevertConversion: () => void;
+  /** Preço de venda hoje no cadastro do produto vinculado (null = sem produto vinculado). */
+  registeredPrice: number | null;
+  /** Grava o Preço Venda da nota no cadastro do produto. Ausente fora da visão da empresa dona. */
+  onUpdateRegisteredPrice?: () => Promise<void>;
   /** Falta/sobra registrada no item (null = sem divergência). */
   discrepancy: { type: 'falta' | 'sobra'; qty: number; missingAll: boolean } | null;
   /** Conferências do usuário: caixa (quantidades que vieram) e prateleira/estoque físico. */
@@ -291,7 +295,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
     description, code, ean, noteUnit, noteQty, supplierUnit, multiplier, realQty,
     cost, adjCost, hasAdj, itemTotal, companyId, sellPrice, suggestedPrice, distribTotal,
     linkedProduct, hasMapping, isTranslation, eanMatches, searchProducts,
-    observation, openObservation, userName, discrepancy, checkBox, checkShelf,
+    observation, openObservation, userName, discrepancy, checkBox, checkShelf, registeredPrice,
   } = props;
 
   // Conversão: a unidade do fornecedor difere da da nota, ou o multiplicador não é 1.
@@ -310,6 +314,16 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
   const [shakeKey, setShakeKey] = useState(0);
   const [blockedMsg, setBlockedMsg] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [priceBusy, setPriceBusy] = useState(false);
+  // Preço da nota diferente do cadastro → botão de atualizar. Igual → confirmação verde.
+  const priceInSync = !!linkedProduct && sellPrice > 0 && props.registeredPrice !== null
+    && Math.abs(sellPrice - props.registeredPrice) <= 0.005;
+  const priceChanged = !!linkedProduct && sellPrice > 0 && !priceInSync;
+  const doUpdatePrice = async () => {
+    if (!props.onUpdateRegisteredPrice) return;
+    setPriceBusy(true);
+    try { await props.onUpdateRegisteredPrice(); } finally { setPriceBusy(false); }
+  };
   const [searchMode, setSearchMode] = useState(false);
   const [query, setQuery] = useState('');
   const [ddOpen, setDdOpen] = useState(false);
@@ -994,6 +1008,30 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
                       </div>
                       <div className={hintCls} />
                     </div>
+                    {props.onUpdateRegisteredPrice && (
+                      <button
+                        type="button"
+                        onClick={doUpdatePrice}
+                        disabled={!priceChanged || priceBusy}
+                        title={!linkedProduct
+                          ? 'Vincule o produto para atualizar o preço no cadastro'
+                          : !(sellPrice > 0) ? 'Informe o Preço Venda'
+                          : priceInSync ? `Preço já igual ao cadastro (R$ ${brl(sellPrice)})`
+                          : `Atualizar o preço de venda no cadastro para R$ ${brl(sellPrice)}${registeredPrice !== null ? ` (hoje R$ ${brl(registeredPrice)})` : ''}`}
+                        className={cn(
+                          'mt-[18px] self-start w-[34px] h-[34px] shrink-0 flex items-center justify-center border transition-all active:scale-[0.95] disabled:cursor-not-allowed',
+                          priceInSync
+                            ? 'bg-emerald-500/[0.14] border-emerald-500/50 text-emerald-700 dark:text-emerald-400'
+                            : priceChanged
+                              ? 'bg-[#FFE500] border-[#D4C000] text-[#1A1A0E] hover:bg-[#F5DB00]'
+                              : 'border-[#E0D8BF] dark:border-white/[0.10] text-[#1A1A0E]/30 dark:text-[#F2F0E3]/25'
+                        )}
+                      >
+                        {priceBusy ? <Loader2 size={14} className="animate-spin" />
+                          : priceInSync ? <CheckCircle2 size={14} strokeWidth={2.6} />
+                          : <CloudUpload size={14} strokeWidth={2.4} />}
+                      </button>
+                    )}
                     <div className="w-[84px]">
                       <div className={labelCls}>Markup</div>
                       <div className={cn(cellCls,
