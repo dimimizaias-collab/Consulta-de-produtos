@@ -639,6 +639,10 @@ export default function Page() {
   // Papel do usuário logado (tabela usuarios). Sem registro = tratado como admin.
   const [userRole, setUserRole] = useState<string | null>(null);
   const isAdminRole = userRole === null || userRole === 'admin';
+  // Controle Financeiro é só para admin: quem não é admin volta para o Estoque.
+  useEffect(() => {
+    if (userRole && userRole !== 'admin' && activeTab === 'Controle Financeiro') setActiveTab('Inventory');
+  }, [userRole, activeTab]);
   const colaboradorReadyRef = useRef<Promise<void> | null>(null);
   // Preenchido quando a nota aberta está travada por outra pessoa — dispara o overlay
   // de bloqueio por cima do conteúdo (em vez de desabilitar cada campo individualmente).

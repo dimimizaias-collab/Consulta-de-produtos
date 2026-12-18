@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Plus, X, Trash2, ChevronLeft, ChevronRight, CalendarDays, ClipboardCheck, Wallet, List } from 'lucide-react';
+import { useCurrentRole } from '@/lib/current-role';
 import { cn } from '@/lib/utils';
 import { squareTabCls } from '@/components/shared/squareTabs';
 import { supabase } from '@/lib/supabase';
@@ -67,7 +68,13 @@ interface HRManagerProps {
 }
 
 export function HRManager({ requests, onOpenTask, onGoToFinance }: HRManagerProps) {
+  const { isAdmin, loaded: roleLoaded } = useCurrentRole();
   const [activeView, setActiveView] = useState<HRView>('calendario');
+  // Níveis abaixo de admin só veem o Calendário; as demais abas ficam ocultas.
+  const visibleTabs = TABS.filter(t => isAdmin || t.key === 'calendario');
+  useEffect(() => {
+    if (roleLoaded && !isAdmin && activeView !== 'calendario') setActiveView('calendario');
+  }, [roleLoaded, isAdmin, activeView]);
   const [hrEvents, setHrEvents] = useState<HREvent[]>([]);
   const [financeTransactions, setFinanceTransactions] = useState<any[]>([]);
   const [viewDate, setViewDate] = useState(() => new Date());
@@ -220,7 +227,7 @@ export function HRManager({ requests, onOpenTask, onGoToFinance }: HRManagerProp
           -ml-7/-mt-5 desfazem o padding do conteúdo pra colar na barra e no menu lateral. */}
       <div className="sticky top-11 z-20 -ml-7 -mt-5 mb-3 w-max">
         <div className="flex">
-          {TABS.map((tab, i) => {
+          {visibleTabs.map((tab, i) => {
             const active = activeView === tab.key;
             const protectedTab = tab.key === 'colaboradores' || tab.key === 'caderninho';
             return (

@@ -216,6 +216,8 @@ export function SettingsPage() {
           <SegurancaSection
             usuarios={usuarios}
             loading={usuariosLoading}
+            isAdmin={currentUsuario?.role === 'admin'}
+            currentEmail={currentUsuario?.email ?? null}
             onAdd={() => setUsuarioModalOpen(true)}
             onToggleAtivo={handleToggleAtivo}
             onDelete={handleDeleteUsuario}
@@ -689,14 +691,18 @@ function PerfilSection({
 // ── Aba Segurança — Usuários ─────────────────────────────────────────────────
 
 function SegurancaSection({
-  usuarios, loading, onAdd, onToggleAtivo, onDelete,
+  usuarios, loading, onAdd, onToggleAtivo, onDelete, isAdmin, currentEmail,
 }: {
   usuarios: Usuario[];
   loading: boolean;
+  /** Não-admin vê e edita só o próprio usuário, sem criar, ativar/desativar ou remover. */
+  isAdmin: boolean;
+  currentEmail: string | null;
   onAdd: () => void;
   onToggleAtivo: (u: Usuario) => void;
   onDelete: (u: Usuario) => void;
 }) {
+  const visibleUsers = isAdmin ? usuarios : usuarios.filter(u => u.email === currentEmail);
   return (
     <div className="bg-[#F5EDCE] dark:bg-[#1E1E18] rounded-[3rem] border border-[#1A1A0E]/[0.07] dark:border-white/5 shadow-xl shadow-on-surface/[0.02] p-7 space-y-4 min-w-0 flex flex-col">
       <div className="flex items-center justify-between">
@@ -717,19 +723,19 @@ function SegurancaSection({
 
       <div className="flex items-center justify-between">
         <span className="text-[10.5px] font-extrabold text-on-surface/40 uppercase tracking-widest">
-          {loading ? 'Carregando…' : `${usuarios.length} usuário${usuarios.length !== 1 ? 's' : ''} cadastrado${usuarios.length !== 1 ? 's' : ''}`}
+          {loading ? 'Carregando…' : `${visibleUsers.length} usuário${visibleUsers.length !== 1 ? 's' : ''} cadastrado${visibleUsers.length !== 1 ? 's' : ''}`}
         </span>
-        <button
+        {isAdmin && <button
           onClick={onAdd}
           className="flex items-center gap-2 bg-primary text-white px-4.5 py-2.5 rounded-2xl font-black text-[10.5px] hover:bg-on-surface transition-[colors,transform] shadow-lg shadow-primary/25 uppercase tracking-wide active:scale-95"
         >
           <Plus size={14} strokeWidth={2.6} />
           Novo Usuário
-        </button>
+        </button>}
       </div>
 
       <div className="space-y-2.5">
-        {usuarios.map(usuario => (
+        {visibleUsers.map(usuario => (
           <div
             key={usuario.id}
             className="flex items-center gap-3 bg-white dark:bg-[#252520] border border-[#1A1A0E]/[0.11] dark:border-white/[0.08] shadow-[0_1px_2px_rgba(26,26,10,0.04),0_6px_16px_-8px_rgba(26,26,10,0.14)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] rounded-[18px] p-3"
@@ -753,7 +759,7 @@ function SegurancaSection({
             )}>
               {ROLE_LABELS[usuario.role] || usuario.role}
             </span>
-            <button
+            {isAdmin && <button
               onClick={() => onToggleAtivo(usuario)}
               title={usuario.ativo ? 'Desativar acesso' : 'Ativar acesso'}
               className={cn(
@@ -762,14 +768,14 @@ function SegurancaSection({
               )}
             >
               <Power size={14} />
-            </button>
-            <button
+            </button>}
+            {isAdmin && <button
               onClick={() => onDelete(usuario)}
               title="Remover usuário"
               className="w-[30px] h-[30px] rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 flex items-center justify-center shrink-0 transition-colors"
             >
               <Trash2 size={14} />
-            </button>
+            </button>}
           </div>
         ))}
 

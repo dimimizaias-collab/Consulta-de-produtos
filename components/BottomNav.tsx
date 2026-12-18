@@ -4,6 +4,7 @@ import { LayoutDashboard, Package2, BarChart3, LogIn, Wallet, Settings, Users } 
 import { cn } from '@/lib/utils';
 import { motion } from 'motion/react';
 import { useViewMode } from '@/lib/view-mode';
+import { useCurrentRole } from '@/lib/current-role';
 
 interface BottomNavProps {
   activeTab: string;
@@ -22,6 +23,7 @@ const navItems = [
 
 export function BottomNav({ activeTab, setActiveTab }: BottomNavProps) {
   const { isMobileView } = useViewMode();
+  const { isAdmin } = useCurrentRole();
 
   return (
     <nav className={cn(
@@ -30,7 +32,7 @@ export function BottomNav({ activeTab, setActiveTab }: BottomNavProps) {
     )}>
       {/* Pill container — amarelo no light, escuro no dark */}
       <div className="flex items-center bg-[#FFF8C0] dark:bg-[#2E2E28] border border-[#E8D800] dark:border-white/[0.07] rounded-[28px] px-1 py-1 shadow-lg shadow-[#C8A000]/15 dark:shadow-black/30">
-        {navItems.map((item) => {
+        {navItems.filter(item => isAdmin || item.key !== 'Controle Financeiro').map((item) => {
           const isActive = activeTab === item.key;
           return (
             <button

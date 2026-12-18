@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useViewMode } from '@/lib/view-mode';
+import { useCurrentRole } from '@/lib/current-role';
 
 interface SidebarProps {
   activeTab: string;
@@ -46,6 +47,8 @@ export function getNavIcon(label: string) {
 // Menu lateral (desktop): faixa colada na borda esquerda, logo abaixo do cabeçalho, com a mesma
 // cor/borda dele — o logo (e o botão de ocultar o menu) fica no canto esquerdo do cabeçalho.
 export function Sidebar({ activeTab, setActiveTab, isCollapsed = false, unreadNotifications = 0 }: SidebarProps) {
+  const { isAdmin } = useCurrentRole();
+  const visibleNav = NAV_ITEMS.filter(i => isAdmin || i.label !== 'Controle Financeiro');
   const { isMobileView } = useViewMode();
 
   if (isMobileView || isCollapsed) return null;
@@ -87,9 +90,9 @@ export function Sidebar({ activeTab, setActiveTab, isCollapsed = false, unreadNo
 
   return (
     <aside className="fixed left-0 top-11 bottom-0 z-40 w-16 flex flex-col items-center gap-1 py-2 bg-[#FBF35E] dark:bg-[#252520] border-r border-[#D9CF45] dark:border-white/[0.08]">
-      {NAV_ITEMS.filter(i => !BOTTOM_ITEMS.has(i.label)).map(renderItem)}
+      {visibleNav.filter(i => !BOTTOM_ITEMS.has(i.label)).map(renderItem)}
       <div className="flex-1" />
-      {NAV_ITEMS.filter(i => BOTTOM_ITEMS.has(i.label)).map(renderItem)}
+      {visibleNav.filter(i => BOTTOM_ITEMS.has(i.label)).map(renderItem)}
     </aside>
   );
 }
