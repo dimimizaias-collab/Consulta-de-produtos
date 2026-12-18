@@ -5093,6 +5093,25 @@ export default function Page() {
     setViewingNoteMeasureConverted(prev => { const u = [...prev]; u[idx] = mult !== 1; return u; });
   };
 
+  // Desfaz a conversão de medida deste item: volta à unidade, quantidade e preço por unidade da
+  // nota. Não apaga a medida cadastrada no produto (tradução permanente) — só vale para este item.
+  const handleQuickEditRevert = (idx: number) => {
+    if (!viewingReviewNote) return;
+    const item = viewingReviewNote.items[idx];
+    const liveQty = Number(viewingNoteQtys[idx] ?? item.qty) || 0;
+    const liveMult = Number(viewingNoteMultipliers[idx] ?? item.multiplier) || 1;
+    const livePrice = Number(viewingNoteItemPrices[idx] ?? item.price) || 0;
+    const origQty = Number(item.original_qty) || Math.round(liveQty / liveMult) || 0;
+    const mult = origQty > 0 && liveQty > 0 ? liveQty / origQty : 1;
+    const notePrice = (livePrice / liveMult) * mult;
+    quickEditBaseRef.current = null;
+    setViewingNoteQtys(prev => { const u = [...prev]; u[idx] = origQty; return u; });
+    setViewingNoteItemPrices(prev => { const u = [...prev]; u[idx] = parseFloat(notePrice.toFixed(6)); return u; });
+    setViewingNoteMultipliers(prev => { const u = [...prev]; u[idx] = 1; return u; });
+    setViewingNoteUnits(prev => { const u = [...prev]; u[idx] = item.original_unit || item.unit || 'UN'; return u; });
+    setViewingNoteMeasureConverted(prev => { const u = [...prev]; u[idx] = false; return u; });
+  };
+
   // Mesma convenção da célula Preço Custo: grava preço = custo × multiplicador vigente.
   const handleQuickEditCost = (idx: number, cost: number) => {
     const base = getQuickEditBase(idx);
@@ -13920,6 +13939,7 @@ export default function Page() {
                       return { ...prev, items };
                     })}
                     discrepancy={getItemDiscrepancy(idx, item)}
+                    onRevertConversion={() => handleQuickEditRevert(idx)}
                     checkBox={!!item.check_box}
                     checkShelf={!!item.check_shelf}
                     onCheckChange={(kind, checked) => setViewingReviewNote(prev => {

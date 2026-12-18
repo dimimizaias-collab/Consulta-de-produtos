@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
   X, Zap, Lock, ArrowRight, ArrowLeft, Copy, Check, Search, Plus, CheckCircle2, Layers, Truck, Pencil, Loader2,
-  CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle,
+  CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle, ArrowLeftRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
@@ -75,6 +75,8 @@ interface QuickEditItemModalProps {
   openObservation: boolean;
   userName: string | null;
   onObservationChange: (o: ItemObservation | null) => void;
+  /** Desfaz a conversão de medida deste item (volta à unidade/quantidade da nota). */
+  onRevertConversion: () => void;
   /** Falta/sobra registrada no item (null = sem divergência). */
   discrepancy: { type: 'falta' | 'sobra'; qty: number; missingAll: boolean } | null;
   /** Conferências do usuário: caixa (quantidades que vieram) e prateleira/estoque físico. */
@@ -774,16 +776,11 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
               </div>
             </div>
 
-            {(converted || discrepancy) && (
+            {discrepancy && (
               <div className="flex flex-wrap items-center gap-2 pl-[17px] pr-3.5 py-2 bg-amber-400/[0.14] dark:bg-amber-300/[0.08] border-b border-amber-500/35">
                 <span className="flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-[0.08em] text-amber-800 dark:text-amber-300">
                   <AlertTriangle size={13} strokeWidth={2.6} /> Atenção
                 </span>
-                {converted && (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-white dark:bg-[#1E1E18] border border-amber-500/40 text-[11px] font-bold text-[#1A1A0E] dark:text-[#F2F0E3]">
-                    Conversão de unidade: {noteQty} {noteUnit} → {realQty} {supplierUnit || noteUnit} (×{fmtMult})
-                  </span>
-                )}
                 {discrepancy?.type === 'falta' && (
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-red-500/[0.1] dark:bg-red-400/[0.12] border border-red-500/40 text-[11px] font-bold text-red-700 dark:text-red-400">
                     Falta registrada: {discrepancy.missingAll ? 'produto não veio' : `${discrepancy.qty} un.`}
@@ -841,7 +838,27 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
 
                 {/* Conversão */}
                 <div className={groupCls}>
-                  <div className={capCls}>Conversão</div>
+                  <div className={capCls}>
+                    Conversão
+                    {converted && (
+                      <>
+                        <span
+                          title={`Medida convertida: ${noteQty} ${noteUnit} → ${realQty} ${supplierUnit || noteUnit} (×${fmtMult})`}
+                          className="w-[15px] h-[15px] rounded-full flex items-center justify-center shrink-0 bg-amber-200/90 dark:bg-amber-400/20 text-amber-800 dark:text-amber-300"
+                        >
+                          <ArrowLeftRight size={8} strokeWidth={3} />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={props.onRevertConversion}
+                          title="Desfazer a conversão: volta à unidade e quantidade da nota (a medida cadastrada no produto não é apagada)"
+                          className="ml-auto h-5 px-1.5 inline-flex items-center gap-1 border border-amber-500/40 text-[9.5px] font-black normal-case tracking-normal text-amber-800 dark:text-amber-300 hover:bg-amber-400/20 active:scale-[0.97] transition-colors"
+                        >
+                          <Undo2 size={10} strokeWidth={2.6} /> Reverter
+                        </button>
+                      </>
+                    )}
+                  </div>
                   <div className="flex gap-2 items-end">
                     <div className="w-[88px]">
                       <div className={labelCls} title="Unidade do Fornecedor">Unid. Fornec.</div>
