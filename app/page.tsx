@@ -12361,9 +12361,15 @@ export default function Page() {
                         if (ev) _tbEanDupCounts[ev] = (_tbEanDupCounts[ev] || 0) + 1;
                       });
                       const _getVal = getReviewColText;
-                      const _filtered = _allItems
+                      const _visibleItems = _allItems
                         .map((item: any, origIdx: number) => ({ item, origIdx }))
                         .filter(({ item, origIdx }) => isReviewItemVisible(item, origIdx));
+                      // Níveis inferiores: produtos já enviados para conferência aparecem primeiro;
+                      // os que ainda não foram revisados ficam embaixo, em amarelo.
+                      const _filtered = isAdminRole ? _visibleItems : [
+                        ..._visibleItems.filter(({ item }) => item.stage === 'conferencia'),
+                        ..._visibleItems.filter(({ item }) => item.stage !== 'conferencia'),
+                      ];
                       if (_filtered.length === 0 && noteQuickSearch.trim()) {
                         return (
                           <tr>
@@ -12427,10 +12433,15 @@ export default function Page() {
                         : ((item as any).eanVariants as EanVariant[] | undefined) ?? [];
                       const _hasVariants = _itemVariantsCheck.length > 0;
                       const isRowFocused = reviewFocusedRowIdx === idx;
+                      // Níveis inferiores só abrem produtos já enviados para conferência.
+                      const isPendingForConference = !isAdminRole && item.stage !== 'conferencia';
+                      const canOpenQuickEdit = !isPendingForConference;
                       const parentRow = (
                         <tr key={idx} className={cn(
                           "transition-colors",
-                          isDisregarded
+                          isPendingForConference
+                            ? 'bg-[#FFF3B0] dark:bg-[#3a3410] hover:bg-[#FFEE8A] dark:hover:bg-[#45400f]'
+                            : isDisregarded
                             ? "opacity-50 saturate-[0.7] [background-image:repeating-linear-gradient(135deg,rgba(255,229,0,0.16),rgba(255,229,0,0.16)_8px,transparent_8px,transparent_16px)] bg-[#FFF9D6] dark:bg-[#22200f] dark:[background-image:repeating-linear-gradient(135deg,rgba(252,211,77,0.10),rgba(252,211,77,0.10)_8px,transparent_8px,transparent_16px)] hover:opacity-70"
                             : _hasVariants ? 'bg-[#1a1402] dark:bg-[#1a1402] hover:bg-[#1f1900] dark:hover:bg-[#1f1900]'
                             : idx % 2 === 0
@@ -12457,7 +12468,7 @@ export default function Page() {
                               {item.observation && (
                                 <button
                                   type="button"
-                                  onClick={e => { e.stopPropagation(); quickEditBaseRef.current = null; setQuickEditOpenObs(true); setQuickEditIdx(idx); }}
+                                  onClick={e => { e.stopPropagation(); if (!canOpenQuickEdit) return; quickEditBaseRef.current = null; setQuickEditOpenObs(true); setQuickEditIdx(idx); }}
                                   title={`${item.observation.resolved ? 'Observação solucionada' : 'Observação pendente'} — ${observationReasonLabel(item.observation.reason)}${item.observation.text ? `: ${item.observation.text}` : ''}`}
                                   className={cn(
                                     'w-[15px] h-[15px] rounded-full flex items-center justify-center shrink-0 hover:scale-[1.15] transition-transform',
@@ -12509,7 +12520,7 @@ export default function Page() {
                                 {/* Com a descrição editável (Registro) o texto é um input — o Cadastro Rápido abre por este botão */}
                                 <button
                                   type="button"
-                                  onClick={() => { quickEditBaseRef.current = null; setQuickEditIdx(idx); }}
+                                  onClick={() => { if (!canOpenQuickEdit) return; quickEditBaseRef.current = null; setQuickEditIdx(idx); }}
                                   title="Abrir Cadastro Rápido"
                                   className="shrink-0 w-5 h-5 rounded flex items-center justify-center text-[var(--rn-text-muted)] hover:text-[#D81E1E] hover:bg-[#D81E1E]/10 transition-colors"
                                 >
@@ -12520,7 +12531,7 @@ export default function Page() {
                                 <div className="flex items-center gap-1 min-w-0 flex-1">
                                   <button
                                     type="button"
-                                    onClick={() => { quickEditBaseRef.current = null; setQuickEditIdx(idx); }}
+                                    onClick={() => { if (!canOpenQuickEdit) return; quickEditBaseRef.current = null; setQuickEditIdx(idx); }}
                                     className="text-[11px] font-semibold truncate flex-1 min-w-0 text-left text-[var(--rn-text)] hover:!text-[#D81E1E] underline decoration-transparent hover:decoration-current underline-offset-[3px] transition-colors"
                                     title={`${item.original_description || '-'} — clique para abrir o Cadastro Rápido`}
                                   >
