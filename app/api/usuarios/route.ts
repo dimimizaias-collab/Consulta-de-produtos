@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
+import { getApiCaller } from '@/lib/api-auth';
 
 const ROLES = ['admin', 'gerente', 'estoque', 'caixa'] as const;
 
@@ -8,6 +9,8 @@ function hasServiceKey() {
 }
 
 export async function GET() {
+  const caller = await getApiCaller();
+  if (!caller) return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
   try {
     const { data, error } = await supabaseAdmin
       .from('usuarios')
@@ -18,13 +21,18 @@ export async function GET() {
       return NextResponse.json({ error: 'Erro ao listar usuários', details: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ usuarios: data });
+    // Não-admin só enxerga o próprio usuário.
+    const visible = caller.role === 'admin' ? data : (data ?? []).filter((u: any) => u.id === caller.usuarioId);
+    return NextResponse.json({ usuarios: visible });
   } catch (error: any) {
     return NextResponse.json({ error: 'Erro ao listar usuários', details: error.message }, { status: 500 });
   }
 }
 
 export async function POST(request: NextRequest) {
+  const caller = await getApiCaller();
+  if (!caller) return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
+  if (caller.role !== 'admin') return NextResponse.json({ error: 'Somente administradores.' }, { status: 403 });
   try {
     if (!hasServiceKey()) {
       return NextResponse.json({
@@ -100,6 +108,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
+  const caller = await getApiCaller();
+  if (!caller) return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
   try {
     const body = await request.json();
     const { id, ativo, role, username, avatarUrl, employeeId } = body as {
@@ -108,6 +118,16 @@ export async function PATCH(request: NextRequest) {
 
     if (!id) {
       return NextResponse.json({ error: 'ID do usuário é obrigatório.' }, { status: 400 });
+    }
+
+    // Não-admin: só o próprio usuário, e só username e foto. Papel, ativo e funcionário vinculado são do admin.
+    if (caller.role !== 'admin') {
+      if (id !== caller.usuarioId) {
+        return NextResponse.json({ error: 'Somente administradores podem alterar outros usuários.' }, { status: 403 });
+      }
+      if (typeof ativo !== 'undefined' || role || employeeId) {
+        return NextResponse.json({ error: 'Somente administradores podem alterar esses dados.' }, { status: 403 });
+      }
     }
 
     const updates: Record<string, any> = { updated_at: new Date().toISOString() };
@@ -146,6 +166,9 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const caller = await getApiCaller();
+  if (!caller) return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
+  if (caller.role !== 'admin') return NextResponse.json({ error: 'Somente administradores.' }, { status: 403 });
   try {
     if (!hasServiceKey()) {
       return NextResponse.json({
