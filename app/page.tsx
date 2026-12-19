@@ -31,6 +31,7 @@ import { MobileBulkTable } from '@/components/inventory/MobileBulkTable';
 import { MobileTypeModal } from '@/components/tasks/MobileTypeModal';
 import { MobileTaskPage, type TaskDraft } from '@/components/tasks/MobileTaskPage';
 import { FilaImpressaoModal, type PrintQueueSubmission, type PrintQueueItem } from '@/components/inventory/FilaImpressaoModal';
+import { ProductPrintRequestModal } from '@/components/inventory/ProductPrintRequestModal';
 import { EanProblemButton, type EanProblem } from '@/components/shared/EanProblemButton';
 import { EanCodesEditor, type EanCodeEntry } from '@/components/shared/EanCodesEditor';
 import { MotherProductsTab } from '@/components/inventory/MotherProductsTab';
@@ -41,7 +42,7 @@ import { maskCnpj } from '@/lib/masks';
 import { Filter, Plus, Minus, X, Edit2, CheckCircle2, Download, FileUp, Search, Image as ImageIcon, RefreshCw, ChevronDown, ChevronRight,
   ChevronLeft,
   ChevronsLeft,
-  ChevronsRight, Check, Trash2, ArrowLeftRight, BarChart3, Link as LinkIcon, ArrowRight, ArrowDown, ArrowUp, Package, LogIn, FileText, ShoppingCart, Truck, BookText, Users, Pencil, ClipboardList, SendHorizonal, Ban, Save, Ruler, Zap, Layers, AlertTriangle, Undo2, Redo2, Bookmark, ShieldCheck, Copy, EyeOff, Calendar, Building2, Wallet, TrendingUp, TrendingDown, Hash, MapPin, Tag, Barcode, LayoutGrid, Factory, IdCard, AlignLeft, Columns3, Boxes, Info, ScrollText, FileCode2, Upload, DollarSign, Printer, Loader2 } from 'lucide-react';
+  ChevronsRight, Check, Trash2, ArrowLeftRight, BarChart3, Link as LinkIcon, ArrowRight, ArrowDown, ArrowUp, Package, LogIn, FileText, ShoppingCart, Truck, BookText, Users, Pencil, ClipboardList, SendHorizonal, Ban, Save, Ruler, Zap, Layers, AlertTriangle, Undo2, Redo2, Bookmark, ShieldCheck, Copy, EyeOff, Calendar, Building2, Wallet, TrendingUp, TrendingDown, Hash, MapPin, Tag, Barcode, LayoutGrid, Factory, IdCard, AlignLeft, Columns3, Boxes, Info, ScrollText, FileCode2, Upload, DollarSign, Printer, Loader2, Send } from 'lucide-react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'motion/react';
 import { useState, useMemo, useEffect, useRef, useCallback, Fragment, type ReactNode } from 'react';
@@ -1206,7 +1207,8 @@ export default function Page() {
 
   const [editingField, setEditingField] = useState<string | null>(null);
   const [showRequestConfirmModal, setShowRequestConfirmModal] = useState<{ show: boolean, requestId: string | null }>({ show: false, requestId: null });
-  const [productToSendPrintQueue, setProductToSendPrintQueue] = useState<any | null>(null);
+  // Produto com a janela "Pedir impressão" aberta (+ loja cujo preço vai na etiqueta).
+  const [printRequestTarget, setPrintRequestTarget] = useState<{ product: any; priceCompanyId?: string; priceCompanyName?: string; openedAt: number } | null>(null);
   const [isNewRequest, setIsNewRequest] = useState(false);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -2117,21 +2119,67 @@ export default function Page() {
     setNotification({ type: 'success', message: 'Tarefa enviada para Requisições!' });
   };
 
+  // Pedido de impressão (Editar Produto, cartão do produto, Fila de Impressão, "Enviar" do
+  // módulo Etiquetas). Junta por formato: se já houver um pedido pendente do mesmo modelo de
+  // etiqueta (e da mesma loja de preço), os produtos entram nele — o mesmo produto/tamanho/
+  // etiqueta soma a quantidade; senão cria um pedido novo. Lê os pendentes do banco na hora
+  // pra não juntar num pedido que outra pessoa acabou de imprimir.
   const handleSendPrintQueue = async (payload: PrintQueueSubmission) => {
-    const { error } = await supabase.from('requests').insert([{
-      product_id: null,
-      requested_changes: JSON.stringify({
-        is_print_queue: true,
-        template: payload.template,
-        items: payload.items,
-        ...(payload.price_company_id ? { price_company_id: payload.price_company_id } : {}),
-        count: payload.items.reduce((acc, item) => acc + item.qty, 0),
-      }),
-      status: 'pending',
-    }]);
-    if (error) throw error;
-    await fetchRequests();
-    setNotification({ type: 'success', message: 'Pedido de impressão enviado para Requisições!' });
+    try {
+      const sameItem = (a: PrintQueueItem, b: PrintQueueItem) =>
+        a.product_id === b.product_id && a.size === b.size && a.name === b.name && a.sku === b.sku && a.ean === b.ean
+        && (a.price_override ?? null) === (b.price_override ?? null) && (a.price_unit ?? null) === (b.price_unit ?? null);
+      const countOf = (items: PrintQueueItem[]) => items.reduce((acc, item) => acc + (item.qty || 0), 0);
+      const companyKey = payload.price_company_id || null;
+
+      const { data: pending, error: readError } = await supabase
+        .from('requests')
+        .select('id, requested_changes, created_at')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: true });
+      if (readError) throw readError;
+      const target = (pending || []).find((r: any) => {
+        try {
+          const rc = JSON.parse(r.requested_changes || '{}');
+          return rc.is_print_queue && (rc.template || 'gondola') === payload.template && (rc.price_company_id || null) === companyKey;
+        } catch { return false; }
+      });
+
+      if (target) {
+        const changes = JSON.parse(target.requested_changes);
+        const items: PrintQueueItem[] = [...(changes.items || [])];
+        for (const incoming of payload.items) {
+          const idx = items.findIndex(it => sameItem(it, incoming));
+          if (idx >= 0) items[idx] = { ...items[idx], qty: (items[idx].qty || 0) + incoming.qty };
+          else items.push(incoming);
+        }
+        const { error } = await supabase.from('requests')
+          .update({ requested_changes: JSON.stringify({ ...changes, items, count: countOf(items) }) })
+          .eq('id', target.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('requests').insert([{
+          product_id: null,
+          requested_changes: JSON.stringify({
+            is_print_queue: true,
+            template: payload.template,
+            items: payload.items,
+            ...(companyKey ? { price_company_id: companyKey } : {}),
+            count: countOf(payload.items),
+          }),
+          status: 'pending',
+        }]);
+        if (error) throw error;
+      }
+      await fetchRequests();
+      setNotification({
+        type: 'success',
+        message: target ? 'Adicionado ao pedido de impressão pendente deste formato!' : 'Pedido de impressão enviado para Requisições!',
+      });
+    } catch (err: any) {
+      setNotification({ type: 'error', message: `Não foi possível enviar o pedido de impressão: ${err?.message || 'erro desconhecido'}` });
+      throw err;
+    }
   };
 
   const handlePrintQueuePrinted = async (requestId: string) => {
@@ -2158,64 +2206,6 @@ export default function Page() {
     if (error) throw error;
     await fetchRequests();
     setNotification({ type: 'success', message: 'Pedido de impressão salvo!' });
-  };
-
-  // Botão de impressora no card do produto (Inventory) — manda o produto pra
-  // dentro de uma requisição de impressão pendente. Se já existir uma fila
-  // pendente (enviada por qualquer usuário), o produto entra nela — todos os
-  // produtos enviados ficam juntos até alguém imprimir aquele pedido; senão
-  // cria uma nova requisição só com esse produto.
-  const handleSendProductToPrintQueue = async (product: any) => {
-    const existing = requests.find(r => {
-      if (r.status !== 'pending') return false;
-      try {
-        return !!JSON.parse(r.requested_changes || '{}').is_print_queue;
-      } catch { return false; }
-    });
-
-    const newItem: PrintQueueItem = {
-      product_id: product.id,
-      name: product.name || '—',
-      sku: product.sku || null,
-      ean: product.ean || null,
-      price: product.price ?? null,
-      qty: 1,
-      size: 'full',
-    };
-
-    if (existing) {
-      const changes = JSON.parse(existing.requested_changes);
-      const items: PrintQueueItem[] = changes.items || [];
-      const idx = items.findIndex((it: any) => it.product_id === product.id);
-      const nextItems = idx >= 0
-        ? items.map((it: any, i: number) => (i === idx ? { ...it, qty: (it.qty || 0) + 1 } : it))
-        : [...items, newItem];
-      const { error } = await supabase.from('requests')
-        .update({
-          requested_changes: JSON.stringify({
-            ...changes,
-            items: nextItems,
-            count: nextItems.reduce((acc: number, it: any) => acc + (it.qty || 0), 0),
-          }),
-        })
-        .eq('id', existing.id);
-      if (error) throw error;
-    } else {
-      const { error } = await supabase.from('requests').insert([{
-        product_id: null,
-        requested_changes: JSON.stringify({
-          is_print_queue: true,
-          template: 'gondola70x30',
-          items: [newItem],
-          count: 1,
-        }),
-        status: 'pending',
-      }]);
-      if (error) throw error;
-    }
-
-    await fetchRequests();
-    setNotification({ type: 'success', message: 'Produto enviado para a fila de impressão!' });
   };
 
   const handleSaveReviewProgress = async (rows: any[]) => {
@@ -3290,43 +3280,9 @@ export default function Page() {
         await supabase.from('product_ean_codes').insert(extraEanRows);
       }
 
-      // Detectar campos alterados e criar requisição de auditoria
-      if (originalProductSnapshot) {
-        // price/count só entram na auditoria quando a empresa padrão está selecionada —
-        // são os únicos casos em que esses campos realmente mudam em `products`.
-        const TRACKED_FIELDS = [
-          'name', 'sku', 'location', 'ean', 'category', 'subcategory', 'brand', 'status', 'min_stock',
-          ...(isPrimaryCompanySelected ? ['price', 'count'] : []),
-        ];
-        const changedFields: string[] = [];
-        const before: Record<string, any> = {};
-        const after: Record<string, any> = {};
-
-        for (const field of TRACKED_FIELDS) {
-          const oldVal = String(originalProductSnapshot[field] ?? '');
-          const newVal = String((productToUpdate as any)[field] ?? '');
-          if (oldVal !== newVal) {
-            changedFields.push(field);
-            before[field] = originalProductSnapshot[field];
-            after[field] = (productToUpdate as any)[field];
-          }
-        }
-
-        if (changedFields.length > 0) {
-          await supabase.from('requests').insert({
-            product_id: editingProduct.id,
-            requested_changes: JSON.stringify({
-              is_product_alteration: true,
-              product_name: productToUpdate.name,
-              product_sku: productToUpdate.sku,
-              changed_fields: changedFields,
-              before,
-              after,
-            }),
-            status: 'pending',
-          });
-        }
-      }
+      // (Antes, cada edição criava uma requisição "Alteração de produto" para auditoria. Desde
+      // dez/2026 Requisições é só para pedidos de impressão — essas requisições não são mais
+      // criadas; as antigas continuam no banco, só não aparecem.)
 
       // Reflete as mudanças na nota aberta, se o produto editado estiver vinculado a algum item dela
       if (viewingReviewNote) {
@@ -6940,6 +6896,18 @@ export default function Page() {
     setManualStockHistory(data || []);
   };
 
+  // "Pedir impressão" no Editar Produto — usa os dados da tela (inclusive o que ainda não
+  // foi salvo) e o preço da loja selecionada no cadastro.
+  const openEditProductPrintRequest = () => {
+    if (!editingProduct) return;
+    setPrintRequestTarget({
+      product: { ...editingProduct, ean: editingProduct.ean || null },
+      priceCompanyId: editProductCompanyId || undefined,
+      priceCompanyName: companies.find((c: any) => c.id === editProductCompanyId)?.nome_fantasia || undefined,
+      openedAt: Date.now(),
+    });
+  };
+
   // Botão "Etiqueta" do Editar Produto: abre o módulo de etiquetas com o produto como está
   // na tela (nome/SKU/EAN digitados) e o preço da loja selecionada no modal.
   const openEditProductLabel = () => {
@@ -7467,7 +7435,7 @@ export default function Page() {
                   onEdit={(product) => openEditModal(findOriginalProduct(product))}
                   motherChildProductIds={motherChildProductIds}
                   onViewMotherPackages={(product) => openEditModal(findOriginalProduct(product), 'mae')}
-                  onSendToPrintQueue={(product) => setProductToSendPrintQueue(product)}
+                  onSendToPrintQueue={(product) => setPrintRequestTarget({ product: findOriginalProduct(product), openedAt: Date.now() })}
                   onStockUpdate={handleStockUpdate}
                   onOpenMobileBulkTable={() => setShowMobileTypeModal(true)}
                   stockFileInputRef={stockFileInputRef}
@@ -7484,63 +7452,32 @@ export default function Page() {
                   requests={requests}
                   products={products}
                   reviewNotes={reviewNotes}
-                  onAddRequest={() => {
-                    setShowAddRequestModal(true);
-                    setIsReviewingExistingRequest(false);
-                    setFoundProductForRequest(null);
-                    setRequestSearchQuery({ sku: '', ean: '' });
-                    setRequestDraftChanges({});
-                    setEditingField(null);
-                  }}
+                  companies={companies}
                   onEditRequest={(request) => {
+                    // Só pedidos de impressão aparecem em Requisições — abre no módulo de
+                    // Etiquetas, onde o pedido é conferido e impresso.
                     const changes = JSON.parse(request.requested_changes);
-                    if (changes.is_print_queue) {
-                      setPrintQueuePreload({
-                        requestId: request.id,
-                        template: changes.template || 'gondola',
-                        priceCompanyId: changes.price_company_id || undefined,
-                        queue: (changes.items || []).map((item: any) => ({
-                          product: { id: item.product_id, name: item.name, sku: item.sku, ean: item.ean, price: item.price },
-                          qty: item.qty,
-                          size: item.size,
-                          info: item.info,
-                          ...((typeof item.price_override === 'number' || item.price_unit) ? {
-                            overrides: {
-                              ...(typeof item.price_override === 'number' ? { price: item.price_override } : {}),
-                              ...(item.price_unit ? { price_unit: String(item.price_unit) } : {}),
-                            },
-                          } : {}),
-                        })),
-                      });
-                      setActiveTab('Inventory');
-                    } else if (changes.is_task) {
-                      setTaskDetailRequest(request);
-                      setTaskDetailData(changes);
-                      setShowTaskDetailModal(true);
-                    } else if (changes.is_product_alteration) {
-                      setAlterationDetailData(changes);
-                      setShowAlterationDetailModal(true);
-                    } else if (changes.is_bulk_products) {
-                      setBulkDraftUnderReview(request);
-                      setBulkDraftEditedItems(changes.items || []);
-                      setShowBulkDraftReviewModal(true);
-                    } else if (changes.is_new_product) {
-                      setIsRequestingNewProduct(true);
-                      setIsReviewingExistingRequest(true);
-                      setNewProductRequest(changes);
-                      setShowAddRequestModal(true);
-                    } else {
-                      setIsRequestingNewProduct(false);
-                      setIsReviewingExistingRequest(true);
-                      setFoundProductForRequest(request.products);
-                      setRequestDraftChanges(changes);
-                      setShowAddRequestModal(true);
-                    }
+                    if (!changes.is_print_queue) return;
+                    setPrintQueuePreload({
+                      requestId: request.id,
+                      template: changes.template || 'gondola',
+                      priceCompanyId: changes.price_company_id || undefined,
+                      queue: (changes.items || []).map((item: any) => ({
+                        product: { id: item.product_id, name: item.name, sku: item.sku, ean: item.ean, price: item.price },
+                        qty: item.qty,
+                        size: item.size,
+                        info: item.info,
+                        ...((typeof item.price_override === 'number' || item.price_unit) ? {
+                          overrides: {
+                            ...(typeof item.price_override === 'number' ? { price: item.price_override } : {}),
+                            ...(item.price_unit ? { price_unit: String(item.price_unit) } : {}),
+                          },
+                        } : {}),
+                      })),
+                    });
+                    setActiveTab('Inventory');
                   }}
-                  onApproveRequest={(id) => setShowRequestConfirmModal({ show: true, requestId: id })}
                   onDeleteRequest={handleDeleteRequest}
-                  onToggleCheck={handleToggleCheck}
-                  onApproveMultiple={handleBulkApproveRequests}
                   onDeleteMultiple={handleBulkDeleteRequests}
                 />
             ) : activeTab === 'Entrada de Mercadoria' ? (
@@ -7824,6 +7761,14 @@ export default function Page() {
                 className="w-[38px] h-[38px] rounded-full flex items-center justify-center shrink-0 bg-black/[0.06] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.08] text-[#1A1A0E] dark:text-[#F2F0E3] active:scale-95 transition-transform"
               >
                 <Printer size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={openEditProductPrintRequest}
+                title="Pedir impressão (vai para Requisições)"
+                className="w-[38px] h-[38px] rounded-full flex items-center justify-center shrink-0 bg-primary text-white active:scale-95 transition-transform"
+              >
+                <Send size={15} />
               </button>
               <button
                 type="button"
@@ -8534,6 +8479,15 @@ export default function Page() {
                 >
                   <Printer size={14} strokeWidth={2.4} />
                   Etiqueta
+                </button>
+                <button
+                  type="button"
+                  onClick={openEditProductPrintRequest}
+                  title="Pedir impressão deste produto (escolher formato) — vai para Requisições"
+                  className="h-[30px] px-2.5 inline-flex items-center gap-1.5 shrink-0 bg-[#D81E1E] border border-[#D81E1E] text-[12px] font-extrabold text-white hover:bg-[#B91818] active:scale-[0.97] transition-all duration-[130ms]"
+                >
+                  <Send size={13} strokeWidth={2.5} />
+                  Pedir impressão
                 </button>
                 <button
                   type="button"
@@ -9485,52 +9439,15 @@ export default function Page() {
         )}
       </AnimatePresence>
 
-      {/* Send to Print Queue Confirmation Modal */}
-      <AnimatePresence>
-        {productToSendPrintQueue && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setProductToSendPrintQueue(null)}
-              className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-sm bg-white dark:bg-[#252520] rounded-2xl shadow-2xl p-6 text-center"
-            >
-              <div className="w-16 h-16 bg-primary/10 text-primary rounded-full flex items-center justify-center mx-auto mb-4">
-                <Printer size={32} />
-              </div>
-              <h3 className="text-lg font-black text-slate-900 dark:text-on-surface mb-2">Enviar para Impressão</h3>
-              <p className="text-sm text-slate-500 dark:text-on-surface/60 mb-6 font-medium">
-                Enviar <span className="font-bold">{productToSendPrintQueue.name}</span> para a fila de impressão em Requisições?
-              </p>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setProductToSendPrintQueue(null)}
-                  className="flex-1 bg-slate-100 dark:bg-white/[0.07] text-secondary font-bold py-3 rounded-xl hover:bg-slate-200 dark:hover:bg-white/[0.11] transition-colors"
-                >
-                  Não
-                </button>
-                <button
-                  onClick={async () => {
-                    const product = productToSendPrintQueue;
-                    setProductToSendPrintQueue(null);
-                    await handleSendProductToPrintQueue(product);
-                  }}
-                  className="flex-1 bg-primary text-white font-bold py-3 rounded-xl hover:opacity-90 transition-colors shadow-lg shadow-primary/20"
-                >
-                  Sim
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {/* Pedido de impressão de um produto (Editar Produto / botão de impressora do cartão) */}
+      <ProductPrintRequestModal
+        key={printRequestTarget ? `${printRequestTarget.product.id}-${printRequestTarget.openedAt}` : 'none'}
+        product={printRequestTarget?.product ?? null}
+        priceCompanyId={printRequestTarget?.priceCompanyId}
+        priceCompanyName={printRequestTarget?.priceCompanyName}
+        onClose={() => setPrintRequestTarget(null)}
+        onSubmit={handleSendPrintQueue}
+      />
 
       <AnimatePresence>
         {showAddModal && (() => {

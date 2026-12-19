@@ -1,13 +1,9 @@
 'use client';
 
 import {
-  Plus,
   X,
   Check,
   Trash2,
-  ArrowLeftRight,
-  CheckCircle2,
-  ImageOff,
   Search,
   CheckSquare,
   ChevronRight,
@@ -16,8 +12,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { cn, getDirectImageUrl } from '@/lib/utils';
-import Image from 'next/image';
+import { cn } from '@/lib/utils';
 import { Fragment, useState, useMemo } from 'react';
 
 // ── Análise de Produtos: cruzamento com o histórico de notas ───────────────
@@ -133,7 +128,6 @@ const BORDER = 'border-[#E0D8BF] dark:border-white/[0.10]';
 const SURFACE = 'bg-white dark:bg-[#1E1E18]';
 const SUB = 'bg-[#FDFBF4] dark:bg-[#1B1B16]';
 const AB = 'h-[30px] inline-flex items-center justify-center gap-1 px-2 border text-[9.5px] font-black uppercase tracking-[0.05em] whitespace-nowrap transition-[color,background-color,border-color,opacity,transform] duration-150 active:scale-[0.95]';
-const AB_GHOST = cn(AB, 'flex-1', BORDER, SURFACE, 'text-on-surface/45 hover:text-on-surface hover:border-[#CFC4A2] dark:hover:border-white/20');
 const AB_OK = cn(AB, 'flex-1 bg-primary border-primary text-white hover:bg-[#B91818]');
 const AB_DEL = cn(AB, 'w-[30px] px-0 shrink-0', BORDER, SURFACE, 'text-on-surface/45 opacity-60 group-hover:opacity-100 hover:!text-[#D81E1E] hover:border-[rgba(216,30,30,0.3)] hover:bg-[rgba(216,30,30,0.06)]');
 const TH = 'h-8 px-2.5 text-left whitespace-nowrap text-[9px] font-black uppercase tracking-[0.10em] text-[rgba(26,26,10,0.55)] bg-[#FFEC4D]';
@@ -147,59 +141,31 @@ const ROW = (idx: number) => cn(
 );
 const CHILD = cn('[&_td]:h-[30px] text-[12px] text-on-surface/45', SUB);
 
-type RequestKind = 'impressao' | 'tarefa' | 'alteracao' | 'rascunho' | 'produto';
+// Desde dez/2026 a página Requisições é só para pedidos de impressão (feitos pelo Editar
+// Produto, pelo botão de impressora do cartão do produto ou pela Fila de Impressão). Os
+// outros tipos que a tabela `requests` guarda (tarefas, rascunhos em lote, solicitações e
+// alterações de produto) continuam no banco, mas não aparecem aqui.
+const isPrintRequest = (rc: any) => !!rc?.is_print_queue;
 
-function requestKind(rc: any): RequestKind {
-  if (rc.is_print_queue) return 'impressao';
-  if (rc.is_task) return 'tarefa';
-  if (rc.is_product_alteration) return 'alteracao';
-  if (rc.is_bulk_products) return 'rascunho';
-  return 'produto';
-}
-
-const FIELD_LABELS: Record<string, string> = {
-  name: 'Nome', sku: 'SKU', price: 'Preço', count: 'Estoque',
-  location: 'Localização', ean: 'EAN', category: 'Categoria',
-  subcategory: 'Subcategoria', brand: 'Marca', status: 'Status',
+const TEMPLATE_TITLES: Record<string, string> = {
+  gondola70x30: 'Gôndola 70×30',
+  gondola: 'Gôndola',
+  produto: 'Produto 40×40',
+  produto40x20: 'Produto 40×20',
 };
 
 interface RequestCenterProps {
   requests: any[];
-  onAddRequest: () => void;
+  /** Abre o pedido no módulo de Etiquetas (onde ele é conferido e impresso). */
   onEditRequest: (request: any) => void;
-  onApproveRequest: (requestId: string) => void;
   onDeleteRequest: (requestId: string) => void;
-  onToggleCheck?: (requestId: string, checkedIndices: number[]) => void;
-  onApproveMultiple?: (requestIds: string[]) => void;
   onDeleteMultiple?: (requestIds: string[]) => void;
+  /** Lojas — para mostrar de qual loja sai o preço de cada pedido. */
+  companies?: { id: string; nome_fantasia: string }[];
   // Análise de Produtos — dados já carregados no app, só lidos aqui (edição continua
   // acontecendo em Estoque/Editar Produto e em Entrada de Mercadoria).
   products?: any[];
   reviewNotes?: any[];
-}
-
-function ProductImage({ src, alt }: { src: string, alt: string }) {
-  const [error, setError] = useState(false);
-  const directSrc = useMemo(() => getDirectImageUrl(src), [src]);
-
-  return (
-    <div className="relative w-full h-full flex items-center justify-center">
-      {directSrc && !error ? (
-        <Image
-          key={directSrc}
-          className="object-cover"
-          alt={alt}
-          src={directSrc}
-          fill
-          referrerPolicy="no-referrer"
-          unoptimized={directSrc.includes('googleusercontent.com')}
-          onError={() => setError(true)}
-        />
-      ) : (
-        <ImageOff size={18} className="text-on-surface/15" />
-      )}
-    </div>
-  );
 }
 
 // Barra de nível do estoque com a marca do mínimo.
@@ -227,17 +193,29 @@ function SupplierTags({ isBestPrice, isBestLead }: { isBestPrice: boolean; isBes
 
 export function RequestCenter({
   requests,
-  onAddRequest,
   onEditRequest,
-  onApproveRequest,
   onDeleteRequest,
-  onToggleCheck,
-  onApproveMultiple,
   onDeleteMultiple,
+  companies = [],
   products = [],
   reviewNotes = [],
 }: RequestCenterProps) {
-  const pendingRequests = useMemo(() => requests.filter(r => r.status === 'pending'), [requests]);
+  // Pedidos de impressão pendentes, já com o JSON aberto (pra filtrar sem re-parsear).
+  const parsedRequests = useMemo(() => requests
+    .filter(r => r.status === 'pending')
+    .map(request => {
+      let rc: any = {};
+      try { rc = JSON.parse(request.requested_changes || '{}'); } catch { /* ignora */ }
+      return { request, rc };
+    })
+    .filter(p => isPrintRequest(p.rc))
+    .map(p => ({
+      ...p,
+      haystack: [
+        TEMPLATE_TITLES[p.rc.template] || '',
+        ...(Array.isArray(p.rc.items) ? p.rc.items.map((it: any) => `${it.name || ''} ${it.ean || ''} ${it.sku || ''}`) : []),
+      ].join(' ').toLowerCase(),
+    })), [requests]);
 
   // ── Análise de Produtos ──────────────────────────────────────────────────
   const [activeView, setActiveView] = useState<'requisicoes' | 'analise'>('requisicoes');
@@ -308,49 +286,12 @@ export function RequestCenter({
     return { groups, uncovered };
   }, [lowStockProducts, breakdownByProduct]);
 
-  // Inicializa checkedItems a partir dos dados salvos no banco
-  const [checkedItems, setCheckedItems] = useState<Record<string, Set<number>>>(() => {
-    const initial: Record<string, Set<number>> = {};
-    for (const r of requests) {
-      try {
-        const rc = JSON.parse(r.requested_changes || '{}');
-        if (Array.isArray(rc.checked_indices) && rc.checked_indices.length > 0) {
-          initial[r.id] = new Set(rc.checked_indices);
-        }
-      } catch { /* ignora */ }
-    }
-    return initial;
-  });
-
   const [filterQuery, setFilterQuery] = useState('');
-  const [kindFilter, setKindFilter] = useState<'todas' | RequestKind>('todas');
-
-  // Requisições já com o JSON aberto e o tipo resolvido, pra filtrar/contar sem re-parsear.
-  const parsedRequests = useMemo(() => pendingRequests.map(request => {
-    let rc: any = {};
-    try { rc = JSON.parse(request.requested_changes || '{}'); } catch { /* ignora */ }
-    const kind = requestKind(rc);
-    const productData = kind === 'produto' && !rc.is_new_product ? request.products : rc;
-    const haystack = [
-      rc.title, rc.observacao, rc.product_name, rc.product_sku,
-      productData?.name, productData?.sku, productData?.brand,
-      ...(Array.isArray(rc.items) ? rc.items.map((it: any) => `${it.name || ''} ${it.ean || ''} ${it.sku || ''}`) : []),
-    ].filter(Boolean).join(' ').toLowerCase();
-    return { request, rc, kind, productData, haystack };
-  }), [pendingRequests]);
-
-  const kindCounts = useMemo(() => {
-    const c: Record<'todas' | RequestKind, number> = { todas: parsedRequests.length, rascunho: 0, tarefa: 0, alteracao: 0, impressao: 0, produto: 0 };
-    for (const p of parsedRequests) c[p.kind] += 1;
-    return c;
-  }, [parsedRequests]);
 
   const visibleRequests = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
-    return parsedRequests.filter(p =>
-      (kindFilter === 'todas' || p.kind === kindFilter) && (!q || p.haystack.includes(q))
-    );
-  }, [parsedRequests, kindFilter, filterQuery]);
+    return q ? parsedRequests.filter(p => p.haystack.includes(q)) : parsedRequests;
+  }, [parsedRequests, filterQuery]);
 
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -376,190 +317,28 @@ export function RequestCenter({
     setSelectedIds(allVisibleSelected ? new Set() : new Set(visibleRequests.map(p => p.request.id)));
   }
 
-  function handleBulkApprove() {
-    if (selectedIds.size === 0) return;
-    onApproveMultiple?.(Array.from(selectedIds));
-    setSelectedIds(new Set());
-  }
-
   function handleBulkDelete() {
     if (selectedIds.size === 0) return;
     onDeleteMultiple?.(Array.from(selectedIds));
     setSelectedIds(new Set());
   }
 
-  function toggleCheck(requestId: string, idx: number) {
-    setCheckedItems(prev => {
-      const set = new Set(prev[requestId] ?? []);
-      set.has(idx) ? set.delete(idx) : set.add(idx);
-      const next = { ...prev, [requestId]: set };
-      onToggleCheck?.(requestId, Array.from(set));
-      return next;
-    });
-  }
-
   const TABS = [
-    { id: 'requisicoes' as const, label: 'Requisições', count: pendingRequests.length, alert: false },
+    { id: 'requisicoes' as const, label: 'Impressões', count: parsedRequests.length, alert: false },
     { id: 'analise' as const, label: 'Análise', count: stockStatusProducts.critical.length, alert: true },
   ];
 
-  // ── Card de requisição ───────────────────────────────────────────────────
-  function renderCard({ request, rc, kind, productData }: (typeof parsedRequests)[number]) {
+  // ── Card de pedido de impressão ─────────────────────────────────────────
+  function renderCard({ request, rc }: (typeof parsedRequests)[number]) {
     const selected = selectedIds.has(request.id);
     const items: any[] = Array.isArray(rc.items) ? rc.items : [];
+    const count = items.reduce((acc, it) => acc + (Number(it.qty) || 0), 0);
     const openedAt = request.created_at
       ? new Date(request.created_at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
       : null;
     const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
-
-    let tone: Tone = 'neutral';
-    let pills: { label: string; tone: Tone }[] = [];
-    let editLabel = 'Ver';
-    let approve = { label: 'Aprovar', icon: <CheckCircle2 size={12} />, cls: AB_OK };
-    let body: React.ReactNode = null;
-
-    const itemList = (rows: React.ReactNode[], total: number, shown: number) => (
-      <div className={cn('border max-h-[124px] overflow-y-auto', BORDER, SUB)}>
-        {rows}
-        {total > shown && (
-          <div className={cn('h-7 flex items-center px-2.5 border-t text-[11px] italic text-on-surface/30', BORDER)}>
-            +{total - shown} {kind === 'tarefa' ? 'itens' : 'produtos'}
-          </div>
-        )}
-      </div>
-    );
-    const itemRow = (key: number, first: boolean, children: React.ReactNode) => (
-      <div key={key} className={cn('h-7 flex items-center gap-2 px-2.5 text-[11.5px] font-semibold text-on-surface', !first && cn('border-t', BORDER))}>
-        {children}
-      </div>
-    );
-
-    if (kind === 'impressao') {
-      const count = rc.count ?? items.reduce((acc, it) => acc + (it.qty || 0), 0);
-      tone = 'neutral';
-      pills = [{ label: 'Impressão', tone: 'neutral' }];
-      approve = { label: 'Imprimir', icon: <Printer size={12} />, cls: AB_OK };
-      body = (
-        <>
-          <Title text="Fila de Impressão" sub={`${items.length} produto${items.length !== 1 ? 's' : ''} · ${count} etiqueta${count !== 1 ? 's' : ''} · ${rc.template === 'produto40x20' ? 'Produto 40×20' : rc.template === 'gondola70x30' ? 'Gôndola 70×30' : rc.template === 'produto' ? 'Produto' : 'Gôndola'}`} />
-          {items.length > 0 && itemList(items.slice(0, 5).map((item, idx) => itemRow(idx, idx === 0, (
-            <>
-              <span className="flex-1 min-w-0 truncate">{item.name || item.ean || item.sku || <span className="text-on-surface/30 italic">Sem descrição</span>}</span>
-              <span className={cn('text-[9px] font-black uppercase tracking-[0.04em] px-[5px] leading-4 border shrink-0',
-                item.size === 'half' || item.size === 'triple' ? 'border-[rgba(216,30,30,0.3)] text-[#D81E1E]' : cn(BORDER, 'text-on-surface/45'))}>
-                {item.size === 'half' ? 'Metade' : item.size === 'triple' ? 'Código' : 'Inteira'} ×{item.qty}
-              </span>
-            </>
-          ))), items.length, 5)}
-        </>
-      );
-    } else if (kind === 'tarefa') {
-      const clevel = rc.classificacao as 'Alta' | 'Média' | 'Baixa' | null;
-      tone = clevel === 'Alta' ? 'red' : clevel === 'Média' ? 'amber' : clevel === 'Baixa' ? 'green' : 'blue';
-      pills = [{ label: 'Tarefa', tone: 'blue' }];
-      if (clevel) pills.push({ label: clevel, tone });
-      const typeLabel = rc.task_type === 'revisao' ? 'Revisão de mercadoria' : 'Tarefa';
-      const obs: string = rc.observacao || '';
-      body = (
-        <>
-          <Title
-            text={obs ? obs.slice(0, 80) + (obs.length > 80 ? '…' : '') : 'Nova tarefa'}
-            sub={items.length > 0 ? `${typeLabel} · ${items.length} ite${items.length !== 1 ? 'ns' : 'm'}` : typeLabel}
-          />
-          {items.length > 0 && itemList(items.slice(0, 4).map((item, idx) => itemRow(idx, idx === 0, (
-            <>
-              <span className="flex-1 min-w-0 truncate">{item.name || item.ean || 'Item'}</span>
-              {item.newPriceEnabled && item.newPrice && <span className="font-mono text-[11px] text-[#D81E1E] shrink-0">→ R$ {item.newPrice}</span>}
-            </>
-          ))), items.length, 4)}
-        </>
-      );
-    } else if (kind === 'alteracao') {
-      const changedFields: string[] = rc.changed_fields || [];
-      tone = 'purple';
-      pills = [{ label: 'Alteração', tone: 'purple' }];
-      approve = { label: 'Sincronizado', icon: <CheckCircle2 size={12} />, cls: cn(AB, 'flex-1 bg-[#7C3AED] border-[#7C3AED] dark:bg-[#8B5CF6] dark:border-[#8B5CF6] text-white hover:brightness-90') };
-      body = (
-        <>
-          <Title text={rc.product_name || 'Produto'} sub={rc.product_sku ? `SKU ${rc.product_sku}` : undefined} mono />
-          {changedFields.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {changedFields.map(field => (
-                <span key={field} className="text-[9px] font-black uppercase tracking-[0.05em] px-[5px] leading-4 border border-[rgba(124,58,237,0.3)] dark:border-[rgba(167,139,250,0.3)] text-[#7C3AED] dark:text-[#A78BFA]">
-                  {FIELD_LABELS[field] ?? field}
-                </span>
-              ))}
-            </div>
-          )}
-        </>
-      );
-    } else if (kind === 'rascunho') {
-      const checked = checkedItems[request.id];
-      const done = checked ? Array.from(checked).filter(i => i < items.length).length : 0;
-      tone = 'red';
-      pills = [{ label: 'Rascunho', tone: 'red' }];
-      editLabel = 'Revisar';
-      body = (
-        <>
-          <Title text={rc.title || 'Rascunho em lote'} sub={`${items.length} produto${items.length !== 1 ? 's' : ''}`} />
-          {items.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className={cn('w-[90px] h-1.5 border', BORDER, 'bg-black/[0.035] dark:bg-white/[0.03]')}>
-                <span className="block h-full bg-[#0A7A55] dark:bg-[#34D399] transition-[width] duration-200" style={{ width: `${(done / items.length) * 100}%` }} />
-              </span>
-              <span className="text-[11px] font-bold text-on-surface/45">{done}/{items.length} conferidos</span>
-            </div>
-          )}
-          {items.length > 0 && itemList(items.slice(0, 5).map((item, idx) => {
-            const on = checked?.has(idx);
-            return itemRow(idx, idx === 0, (
-              <>
-                <span className="flex-1 min-w-0 truncate">{item.name || item.ean || item.sku || <span className="text-on-surface/30 italic">Sem descrição</span>}</span>
-                {item.price && <span className="font-mono text-[11px] text-on-surface/45 shrink-0">R$ {item.price}</span>}
-                <button
-                  onClick={stop(() => toggleCheck(request.id, idx))}
-                  title={on ? 'Desmarcar' : 'Marcar como conferido'}
-                  className={cn('w-4 h-4 border-[1.5px] flex items-center justify-center shrink-0 transition-colors',
-                    on ? 'bg-[#0A7A55] border-[#0A7A55] dark:bg-[#34D399] dark:border-[#34D399] text-white dark:text-[#1A1A0E]' : 'border-on-surface/20 text-transparent hover:border-[#0A7A55] dark:hover:border-[#34D399]')}
-                >
-                  <Check size={10} strokeWidth={3.5} />
-                </button>
-              </>
-            ));
-          }), items.length, 5)}
-        </>
-      );
-    } else {
-      const isNew = !!rc.is_new_product;
-      tone = 'green';
-      pills = [{ label: isNew ? 'Produto novo' : 'Atualização', tone: isNew ? 'green' : 'amber' }];
-      if (!isNew) tone = 'amber';
-      editLabel = 'Ajustar';
-      const entries = Object.entries(rc).filter(([key, value]) => !key.startsWith('is_') && key !== 'image' && value !== '' && value != null);
-      body = (
-        <>
-          <div className="flex gap-2.5 items-center">
-            <div className={cn('relative w-[52px] h-[52px] shrink-0 border overflow-hidden', BORDER, 'bg-black/[0.035] dark:bg-white/[0.03]')}>
-              <ProductImage src={productData?.image} alt={productData?.name} />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-[14px] font-black leading-tight tracking-[-0.01em] text-on-surface line-clamp-2">{productData?.name || 'Produto'}</h3>
-              <p className="mt-0.5 text-[11px] font-bold text-on-surface/45 truncate">{[productData?.brand, productData?.sku && `SKU ${productData.sku}`].filter(Boolean).join(' · ') || '—'}</p>
-            </div>
-          </div>
-          {entries.length > 0 && (
-            <div className={cn('border max-h-[124px] overflow-y-auto', BORDER)}>
-              {entries.map(([key, value], i) => (
-                <div key={key} className={cn('h-7 flex items-center justify-between gap-3 px-2.5', i > 0 && cn('border-t', BORDER))}>
-                  <span className="text-[9px] font-black uppercase tracking-[0.1em] text-on-surface/45 shrink-0">{FIELD_LABELS[key] ?? key}</span>
-                  <span className={cn('text-[11.5px] font-semibold truncate', isNew ? 'text-[#0A7A55] dark:text-[#34D399]' : 'text-[#92400E] dark:text-[#FCD34D]')}>{String(value)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </>
-      );
-    }
+    const companyName = rc.price_company_id ? companies.find(c => c.id === rc.price_company_id)?.nome_fantasia : null;
+    const shown = 6;
 
     return (
       <motion.div
@@ -570,17 +349,16 @@ export function RequestCenter({
         transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
         onClick={() => selectionMode && toggleSelect(request.id)}
         className={cn(
-          'group relative flex flex-col border transition-colors', SURFACE, ACCENT[tone],
+          'group relative flex flex-col border transition-colors', SURFACE, ACCENT.red,
           selected ? 'border-primary outline outline-1 outline-primary' : cn(BORDER, 'hover:border-[#CFC4A2] dark:hover:border-white/20'),
           selectionMode && 'cursor-pointer',
         )}
       >
         <div className="flex items-center gap-1.5 px-3 pt-[11px]">
-          {pills.map(p => (
-            <span key={p.label} className={cn(PILL, TONE[p.tone])}>
-              <span className="w-1.5 h-1.5 rounded-full bg-current" />{p.label}
-            </span>
-          ))}
+          <span className={cn(PILL, TONE.neutral)}>
+            <Printer size={10} strokeWidth={2.6} />{TEMPLATE_TITLES[rc.template] || 'Gôndola'}
+          </span>
+          {companyName && <span className={cn(PILL, TONE.blue)}>{companyName}</span>}
           {openedAt && <span className="ml-auto font-mono text-[11px] text-on-surface/30">{openedAt}</span>}
           {selectionMode && (
             <span className={cn('w-4 h-4 border-[1.5px] flex items-center justify-center shrink-0 transition-colors', !openedAt && 'ml-auto',
@@ -590,17 +368,36 @@ export function RequestCenter({
           )}
         </div>
 
-        <div className="flex-1 flex flex-col gap-2 px-3 pt-2 pb-3">{body}</div>
+        <div className="flex-1 flex flex-col gap-2 px-3 pt-2 pb-3">
+          <Title
+            text={`${count} etiqueta${count !== 1 ? 's' : ''}`}
+            sub={`${items.length} produto${items.length !== 1 ? 's' : ''} · ${TEMPLATE_TITLES[rc.template] || 'Gôndola'}`}
+          />
+          {items.length > 0 && (
+            <div className={cn('border max-h-[180px] overflow-y-auto', BORDER, SUB)}>
+              {items.slice(0, shown).map((item, idx) => (
+                <div key={idx} className={cn('h-7 flex items-center gap-2 px-2.5 text-[11.5px] font-semibold text-on-surface', idx > 0 && cn('border-t', BORDER))}>
+                  <span className="flex-1 min-w-0 truncate">{item.name || item.ean || item.sku || <span className="text-on-surface/30 italic">Sem descrição</span>}</span>
+                  <span className={cn('text-[9px] font-black uppercase tracking-[0.04em] px-[5px] leading-4 border shrink-0',
+                    item.size === 'half' || item.size === 'triple' ? 'border-[rgba(216,30,30,0.3)] text-[#D81E1E]' : cn(BORDER, 'text-on-surface/45'))}>
+                    {rc.template === 'gondola70x30' || rc.template === 'produto40x20' ? '' : item.size === 'half' ? 'Metade ' : item.size === 'triple' ? 'Código ' : 'Inteira '}×{item.qty}
+                  </span>
+                </div>
+              ))}
+              {items.length > shown && (
+                <div className={cn('h-7 flex items-center px-2.5 border-t text-[11px] italic text-on-surface/30', BORDER)}>
+                  +{items.length - shown} produtos
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className={cn('flex gap-1 px-2.5 py-2 border-t', BORDER, SUB)}>
-          <button onClick={stop(() => onEditRequest(request))} className={AB_GHOST}>{editLabel}</button>
-          <button
-            onClick={stop(() => kind === 'impressao' ? onEditRequest(request) : onApproveRequest(request.id))}
-            className={approve.cls}
-          >
-            {approve.icon}{approve.label}
+          <button onClick={stop(() => onEditRequest(request))} className={AB_OK}>
+            <Printer size={12} />Abrir e imprimir
           </button>
-          <button onClick={stop(() => onDeleteRequest(request.id))} title="Excluir" className={AB_DEL}>
+          <button onClick={stop(() => onDeleteRequest(request.id))} title="Excluir pedido" className={AB_DEL}>
             <X size={13} strokeWidth={2.5} />
           </button>
         </div>
@@ -864,7 +661,7 @@ export function RequestCenter({
                 type="text"
                 value={filterQuery}
                 onChange={e => setFilterQuery(e.target.value)}
-                placeholder="Buscar por título, produto ou SKU..."
+                placeholder="Buscar produto, EAN, SKU ou formato..."
                 className={cn('h-7 w-64 border pl-8 pr-7 text-xs font-semibold text-on-surface placeholder:text-on-surface/25 placeholder:font-medium caret-[#D81E1E] outline-none hover:border-[#CFC4A2] dark:hover:border-white/[0.20] focus:!border-[#D81E1E] focus:shadow-[0_0_0_2px_rgba(216,30,30,0.12)] transition-[border-color,box-shadow]', BORDER, SURFACE)}
               />
               {filterQuery && (
@@ -872,31 +669,6 @@ export function RequestCenter({
                   <X size={13} />
                 </button>
               )}
-            </div>
-
-            <div className={cn('flex border overflow-x-auto [scrollbar-width:none] max-w-full', BORDER, SURFACE)}>
-              {([
-                ['todas', 'Todas'], ['rascunho', 'Rascunhos'], ['tarefa', 'Tarefas'], ['alteracao', 'Alterações'], ['impressao', 'Impressão'], ['produto', 'Produtos'],
-              ] as const).filter(([k]) => k === 'todas' || kindCounts[k] > 0 || kindFilter === k).map(([k, l], i) => {
-                const on = kindFilter === k;
-                return (
-                  <button
-                    key={k}
-                    onClick={() => setKindFilter(k)}
-                    className={cn(
-                      'h-[26px] flex items-center gap-1.5 px-2.5 text-[10.5px] font-extrabold uppercase tracking-[0.05em] whitespace-nowrap transition-colors shrink-0',
-                      i > 0 && cn('border-l', BORDER),
-                      on ? 'bg-primary text-white' : 'text-on-surface/45 hover:text-on-surface',
-                    )}
-                  >
-                    {l}
-                    <span className={cn('text-[9px] font-black px-[5px] leading-[15px] rounded-full tracking-normal',
-                      on ? 'bg-white/25' : 'bg-black/[0.10] dark:bg-white/10')}>
-                      {kindCounts[k]}
-                    </span>
-                  </button>
-                );
-              })}
             </div>
 
             <div className="ml-auto flex items-center gap-1.5">
@@ -911,13 +683,6 @@ export function RequestCenter({
               >
                 {selectionMode ? <X size={13} /> : <CheckSquare size={13} />}
                 {selectionMode ? 'Cancelar' : 'Selecionar'}
-              </button>
-              <button
-                onClick={onAddRequest}
-                className="h-7 flex items-center gap-1.5 px-3 bg-primary text-white text-[10.5px] font-extrabold uppercase tracking-[0.05em] hover:bg-[#B91818] active:scale-[0.97] transition-[background-color,transform] duration-150"
-              >
-                <Plus size={13} strokeWidth={3} />
-                Nova requisição
               </button>
             </div>
           </div>
@@ -943,14 +708,6 @@ export function RequestCenter({
 
               <div className="ml-auto flex items-center gap-1.5">
                 <button
-                  onClick={handleBulkApprove}
-                  disabled={selectedIds.size === 0}
-                  className="h-7 flex items-center gap-1.5 px-3 bg-primary text-white text-[10.5px] font-extrabold uppercase tracking-[0.05em] hover:bg-[#B91818] active:scale-[0.97] transition-[background-color,transform] duration-150 disabled:opacity-30 disabled:pointer-events-none"
-                >
-                  <CheckCircle2 size={13} />
-                  Aprovar / Sincronizar
-                </button>
-                <button
                   onClick={handleBulkDelete}
                   disabled={selectedIds.size === 0}
                   className={cn('h-7 flex items-center gap-1.5 px-3 border border-[rgba(216,30,30,0.3)] text-[#D81E1E] text-[10.5px] font-extrabold uppercase tracking-[0.05em] hover:bg-[#D81E1E] hover:text-white active:scale-[0.97] transition-[background-color,color,transform] duration-150 disabled:opacity-30 disabled:pointer-events-none', SURFACE)}
@@ -963,9 +720,9 @@ export function RequestCenter({
           )}
 
           {visibleRequests.length === 0 ? (
-            pendingRequests.length === 0
-              ? <EmptyState icon={<ArrowLeftRight size={30} />} title="Nada pendente" text="Nenhuma requisição aguardando aprovação." />
-              : <EmptyState icon={<Search size={28} />} title="Nenhuma requisição encontrada" text="Ajuste a busca ou o filtro de tipo." />
+            parsedRequests.length === 0
+              ? <EmptyState icon={<Printer size={30} />} title="Nenhum pedido de impressão" text="Peça a impressão pelo Editar Produto (botão Pedir impressão), pelo botão de impressora no cartão do produto ou pela Fila de Impressão." />
+              : <EmptyState icon={<Search size={28} />} title="Nenhum pedido encontrado" text="Ajuste a busca." />
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2.5">
               {visibleRequests.map(renderCard)}
