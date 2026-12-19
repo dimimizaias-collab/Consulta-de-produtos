@@ -263,6 +263,20 @@ export default withPWA({
     // dependem de quem está logado e não podem ser servidas do cache (ex.:
     // aparelho compartilhado na loja mostrando dado de outro usuário). Sem regra,
     // as chamadas de /api vão sempre direto pra rede.
-    runtimeCaching: defaultRuntimeCaching.filter(entry => entry.options?.cacheName !== 'apis'),
+    //
+    // A regra padrão "cross-origin" (NetworkFirst, cai pro cache se a rede passar de 10 s)
+    // também pegava as leituras do Supabase (/rest, /auth, /realtime, /functions): numa rede
+    // lenta o app recebia produtos/preços antigos do cache e "desfazia" alterações recentes.
+    // Continua valendo para outros domínios (ex.: imagens do Storage); o Supabase vai sempre
+    // direto pra rede. scripts/check-pwa.mjs confere isso no build.
+    runtimeCaching: defaultRuntimeCaching
+      .filter(entry => entry.options?.cacheName !== 'apis')
+      .map(entry => entry.options?.cacheName === 'cross-origin'
+        ? {
+            ...entry,
+            urlPattern: ({ sameOrigin, url }: { sameOrigin: boolean; url: URL }) =>
+              !sameOrigin && !/^\/(rest|auth|realtime|functions|graphql)\//.test(url.pathname),
+          }
+        : entry),
   },
 })(nextConfig);

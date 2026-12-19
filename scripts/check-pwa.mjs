@@ -52,6 +52,12 @@ for (const url of precacheUrls) {
 if (sw.includes('cacheName:"apis"')) errors.push('regra de cache "apis" voltou ao sw.js — /api não pode ser cacheado.');
 if (sw.includes('cacheName:"start-url"')) errors.push('regra "start-url" voltou ao sw.js — "/" não pode ser cacheado.');
 
+// 4. Leituras do Supabase (dados do banco) nunca podem vir do cache do SW — a regra
+// "cross-origin" precisa excluir /rest, /auth, /realtime... (ver next.config.ts).
+if (sw.includes('cacheName:"cross-origin"') && !sw.includes('rest|auth|realtime')) {
+  errors.push('regra "cross-origin" do sw.js voltou a cachear o Supabase (/rest, /auth...) — dados do banco não podem vir do cache.');
+}
+
 if (errors.length) {
   console.error('\n[check-pwa] Service worker com risco de quebrar o login:\n');
   for (const e of errors) console.error(`  ✗ ${e}`);

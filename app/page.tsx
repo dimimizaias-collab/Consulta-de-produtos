@@ -5376,12 +5376,42 @@ export default function Page() {
     const price = Number(viewingNoteSellPrices[idx] ?? item.product_price) || 0;
     if (!(price > 0)) return;
     const today = new Date().toISOString().slice(0, 10);
-    const { error } = await supabase.from('products')
+    // .select() devolve a linha como ficou no banco: sem ela, um UPDATE barrado por permissão
+    // (RLS) "dá certo" sem gravar nada, e o preço novo só existiria na tela deste computador.
+    const { data: saved, error } = await supabase.from('products')
       .update({ price, price_received_date: today })
-      .eq('id', item.product_id);
+      .eq('id', item.product_id)
+      .select('id, price');
     if (error) {
       setNotification({ type: 'error', message: error.message || 'Erro ao atualizar o preço no cadastro.' });
       return;
+    }
+    if (!saved || saved.length === 0) {
+      console.error('[preço→cadastro] UPDATE em products não afetou nenhuma linha', { productId: item.product_id, price });
+      setNotification({ type: 'error', message: 'O banco não gravou o preço: nenhum produto foi atualizado (provável bloqueio de permissão na tabela products).' });
+      return;
+    }
+    const savedPrice = Number(saved[0].price) || 0;
+    if (Math.abs(savedPrice - price) >= 0.005) {
+      console.error('[preço→cadastro] banco gravou outro preço', { productId: item.product_id, sent: price, saved: savedPrice });
+      setProducts(prev => prev.map(p => (p.id === item.product_id ? { ...p, price: savedPrice } : p)));
+      setNotification({ type: 'error', message: `O banco ficou com R$ ${savedPrice.toFixed(2).replace('.', ',')} em vez de R$ ${price.toFixed(2).replace('.', ',')} — alguma regra do banco está alterando o preço.` });
+      return;
+    }
+    // products.price espelha a empresa padrão; o Estoque & Preço dela (product_company_stock)
+    // precisa do mesmo valor, senão a janela de cadastro/telas por loja continuam com o antigo.
+    // Só atualiza a linha que já existe (não cria, para não zerar o estoque dessa loja).
+    let primaryId = primaryCompanyId;
+    if (!primaryId) {
+      const { data: firstCompany } = await supabase.from('companies').select('id').order('created_at', { ascending: true }).limit(1);
+      primaryId = firstCompany?.[0]?.id || '';
+    }
+    if (primaryId) {
+      const { error: stockError } = await supabase.from('product_company_stock')
+        .update({ price, price_received_date: today, updated_at: new Date().toISOString() })
+        .eq('product_id', item.product_id)
+        .eq('company_id', primaryId);
+      if (stockError) console.error('[preço→cadastro] erro ao espelhar em product_company_stock', stockError);
     }
     setProducts(prev => prev.map(p => (p.id === item.product_id ? { ...p, price, price_received_date: today } : p)));
     setNotification({ type: 'success', message: `Preço de venda atualizado no cadastro: R$ ${price.toFixed(2).replace('.', ',')}` });
