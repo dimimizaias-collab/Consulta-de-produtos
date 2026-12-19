@@ -1,6 +1,7 @@
 'use client';
 
 import { Sidebar } from '@/components/Sidebar';
+import { NoteAutoSaveStatus, type NoteAutoSaveState } from '@/components/shared/NoteAutoSaveStatus';
 import { BottomNav } from '@/components/BottomNav';
 import { TopNav } from '@/components/TopNav';
 import { NotificationsPage, type AppNotification } from '@/components/NotificationsPage';
@@ -72,6 +73,17 @@ const EMPRESA_REQUIRED_MSG = 'Selecione a Empresa antes de salvar a nota.';
 // tempo. TTL alto o bastante pra tolerar uma renovação de heartbeat perdida por rede.
 const NOTE_LOCK_TTL_MS = 2 * 60 * 1000;
 const NOTE_LOCK_HEARTBEAT_MS = 45 * 1000;
+// Salvamento automático da nota: grava este tempo depois da última edição (digitar várias
+// teclas seguidas vira uma gravação só).
+const NOTE_AUTOSAVE_DEBOUNCE_MS = 1200;
+// Resumo de tudo que persistNote grava da nota — se não mudou desde a última gravação, o
+// salvamento automático não precisa gravar de novo.
+function noteSaveSignatureOf(note: any, status: string, items: any[]): string {
+  return JSON.stringify([
+    note.id, note.fileName, note.noteNumber, note.receivedDate, note.orderDate, note.companyId,
+    note.supplierId, note.supplierName, status, (note.originalNfeXml || '').length, items,
+  ]);
+}
 
 // ── Edição simultânea do cadastro de produto ──
 // Campos de `products` que a janela de edição mostra, no formato do formulário (editingProduct).
@@ -2299,6 +2311,20 @@ export default function Page() {
       distributionCandidates.some((item: any) => (Number(item.distribuicaoByCompany?.[cid]) || 0) > 0)
     );
     if (priceCandidates.length === 0 && !hasExtraWork) return;
+
+    // As travas "já somei o estoque" vêm do banco, não só da nota em memória: com o salvamento
+    // automático a nota aprovada é regravada a cada edição, e o estado em tela pode ainda não ter
+    // recebido o stock_applied_at gravado pela aprovação — somar de novo duplicaria o estoque.
+    const { data: guardRow } = await supabase
+      .from('review_notes')
+      .select('stock_applied_at, stock_applied_companies')
+      .eq('id', note.id)
+      .maybeSingle();
+    note = {
+      ...note,
+      stockAppliedAt: note.stockAppliedAt || guardRow?.stock_applied_at || null,
+      stockAppliedCompanies: Array.from(new Set([...(note.stockAppliedCompanies || []), ...((guardRow?.stock_applied_companies as string[] | null) || [])])),
+    };
 
     // IPI / ICMS ST importados do XML (colunas de Acréscimo `fiscal`, guardadas no 1º item) —
     // somam no custo gravado por loja para o Preço Custo refletir o custo real da mercadoria.
@@ -5767,13 +5793,14 @@ export default function Page() {
   // Grava a nota no banco via upsert (cria na primeira vez, atualiza depois) — usada tanto
   // pelo botão "Salvar" quanto pela confirmação de mudança de Situação de Entrada, pra nunca
   // gravar uma nota que o usuário só abriu e fechou sem preencher nada (ver handleCreateManifestNote).
-  const persistNote = useCallback(async (statusOverride?: NoteStatus) => {
-    if (!viewingReviewNote) return;
-    // Empresa é obrigatória desde a fase de Registro — sem ela não dá pra saber a qual loja
-    // o preço/estoque desta nota pertence quando ela for aprovada.
-    if (!viewingReviewNote.companyId) throw new Error(EMPRESA_REQUIRED_MSG);
-    const nextStatus = statusOverride ?? getNoteStatus(viewingReviewNote);
-    const updatedItems = viewingReviewNote.items.map((item: any, idx: number) => {
+  // Monta os itens da nota como serão gravados (JSON da nota + estado editado em tela). Separado
+  // de persistNote para o salvamento automático conseguir comparar "o que está na tela" com
+  // "o que foi gravado por último" sem gravar nada (ver noteSaveSignature).
+  const notePersistQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const noteSavedSignatureRef = useRef<{ noteId: string | null; signature: string | null }>({ noteId: null, signature: null });
+  const buildNoteItemsForSave = useCallback((nextStatus: NoteStatus): any[] => {
+    if (!viewingReviewNote) return [];
+    return viewingReviewNote.items.map((item: any, idx: number) => {
       // Medida em branco vira "UN" automaticamente ao sair de Registro (entrando em
       // Aguardando recebimento ou Revisão) — até lá a célula fica vazia para o usuário preencher.
       const rawUnit = viewingNoteUnits[idx] ?? item.unit;
@@ -5836,6 +5863,20 @@ export default function Page() {
       discrepancy: getItemDiscrepancy(idx, item),
       };
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewingReviewNote, viewingNoteEans, viewingNoteSkus, viewingNoteQtys, viewingNoteItemPrices, viewingNoteUnits, viewingNoteMultipliers, viewingNoteSellPrices, viewingNoteVerified, viewingNoteReviewTimestamps, viewingNoteDistribuicao, viewingNoteDistribByCompany, viewingNoteMeasureConverted, viewingNoteQtyPriceEdited, adjColumns, viewingNoteDiscrepancies, viewingNoteEanVariants, viewingNoteExtraEans, viewingNoteExtraPricing]);
+
+  // Grava a nota no banco via upsert (cria na primeira vez, atualiza depois) — usada pelo
+  // salvamento automático, pela confirmação de mudança de Situação de Entrada etc., pra nunca
+  // gravar uma nota que o usuário só abriu e fechou sem preencher nada (ver handleCreateManifestNote).
+  const persistNoteNow = useCallback(async (statusOverride?: NoteStatus) => {
+    if (!viewingReviewNote) return;
+    // Empresa é obrigatória desde a fase de Registro — sem ela não dá pra saber a qual loja
+    // o preço/estoque desta nota pertence quando ela for aprovada.
+    if (!viewingReviewNote.companyId) throw new Error(EMPRESA_REQUIRED_MSG);
+    const nextStatus = statusOverride ?? getNoteStatus(viewingReviewNote);
+    const updatedItems = buildNoteItemsForSave(nextStatus);
+    const savedSignature = noteSaveSignatureOf(viewingReviewNote, nextStatus, updatedItems);
     const updatedVerifiedCount = viewingNoteVerified.filter(Boolean).length;
     const status = nextStatus;
     const approved = status === 'aprovada';
@@ -5942,10 +5983,45 @@ export default function Page() {
     // Só propaga Preço + Estoque para a Empresa da nota quando ela está Aprovada — evita
     // descompasso caso a nota ainda seja editada/corrigida em Registro/Revisão.
     if (status === 'aprovada') await applyNoteToCompanyStock(nextNote);
-    setReviewNotes(prev => prev.some(n => n.id === nextNote.id) ? prev.map(n => n.id === nextNote.id ? nextNote : n) : [nextNote, ...prev]);
-    setViewingReviewNote(nextNote);
+    // Atualizações funcionais (mesclando no estado atual, não substituindo): enquanto a gravação
+    // estava em andamento o usuário pode ter seguido editando (nº da nota, empresa, vínculo de
+    // produto…), e applyNoteToCompanyStock acabou de marcar stockAppliedAt — substituir o estado
+    // pelo nextNote montado lá atrás desfaria as duas coisas.
+    const baseItems = viewingReviewNote.items;
+    setReviewNotes(prev => prev.some(n => n.id === nextNote.id)
+      ? prev.map(n => n.id === nextNote.id ? {
+          ...n, ...nextNote,
+          stockAppliedAt: n.stockAppliedAt || nextNote.stockAppliedAt || null,
+          stockAppliedCompanies: Array.from(new Set([...(n.stockAppliedCompanies || []), ...(nextNote.stockAppliedCompanies || [])])),
+        } : n)
+      : [nextNote, ...prev]);
+    setViewingReviewNote(prev => {
+      if (!prev || prev.id !== nextNote.id) return prev;
+      const itemsEditedMeanwhile = prev.items !== baseItems;
+      const items = itemsEditedMeanwhile ? prev.items : updatedItems;
+      return { ...prev, items, verifiedCount: updatedVerifiedCount, itemCount: items.length, status, approved };
+    });
+    noteSavedSignatureRef.current = { noteId: nextNote.id, signature: savedSignature };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewingReviewNote, viewingNoteEans, viewingNoteSkus, viewingNoteQtys, viewingNoteItemPrices, viewingNoteUnits, viewingNoteMultipliers, viewingNoteSellPrices, viewingNoteVerified, viewingNoteReviewTimestamps, viewingNoteDistribuicao, adjColumns, viewingNoteDiscrepancies, viewingNoteEanVariants, viewingNoteExtraEans, viewingNoteExtraPricing, applyNoteToCompanyStock]);
+  }, [viewingReviewNote, viewingNoteVerified, viewingNoteExtraPricing, buildNoteItemsForSave, applyNoteToCompanyStock]);
+
+  // Toda gravação da nota passa por esta fila: uma de cada vez, na ordem em que foram pedidas.
+  // Com o salvamento automático, a gravação por edição, a do fechamento e a da mudança de
+  // Situação podem se sobrepor — duas aprovações simultâneas leriam "estoque ainda não somado"
+  // ao mesmo tempo e somariam duas vezes.
+  const persistNote = useCallback((statusOverride?: NoteStatus): Promise<void> => {
+    const run = notePersistQueueRef.current.then(() => persistNoteNow(statusOverride));
+    notePersistQueueRef.current = run.catch(() => {});
+    return run;
+  }, [persistNoteNow]);
+
+  // "O que está na tela" no mesmo formato da assinatura gravada por persistNoteNow — se forem
+  // iguais, não há nada novo para salvar.
+  const currentNoteSaveSignature = useCallback((): string | null => {
+    if (!viewingReviewNote) return null;
+    const status = getNoteStatus(viewingReviewNote);
+    return noteSaveSignatureOf(viewingReviewNote, status, buildNoteItemsForSave(status));
+  }, [viewingReviewNote, buildNoteItemsForSave]);
 
   const handleSaveNote = useCallback(async () => {
     if (!viewingReviewNote) return;
@@ -5963,8 +6039,8 @@ export default function Page() {
   }, [viewingReviewNote, persistNote]);
 
   // Troca o contexto de precificação (empresa dona <-> empresa extra) no botão de preço da
-  // toolbar da revisão. Salva a nota automaticamente antes de trocar — evita que o usuário
-  // perca preços/Ok lançados para a empresa atual só por ter esquecido de clicar em Salvar.
+  // toolbar da revisão. Salva a nota antes de trocar (sem esperar o salvamento automático) —
+  // os preços/Ok da empresa atual precisam estar gravados antes de carregar os da próxima.
   const switchPriceCompany = useCallback(async (companyId: string | null) => {
     if (!viewingReviewNote || companyId === viewingPriceCompanyId) { setPriceCompanyDropdownOpen(false); return; }
     setSwitchingPriceCompany(true);
@@ -6004,22 +6080,72 @@ export default function Page() {
     }
   }, [viewingReviewNote, viewingPriceCompanyId, viewingNoteExtraPricing, persistNote]);
 
-  // Heartbeat (renova meu lock) + autosave silencioso, no mesmo timer, enquanto a nota
-  // estiver aberta. Usa um ref pra sempre chamar o persistNote mais recente sem precisar
-  // recriar o interval a cada tecla digitada (o que faria o autosave nunca "descansar" 45s).
+  // ── Salvamento automático da nota ──
+  // Substitui o antigo botão "Salvar": cada edição grava sozinha NOTE_AUTOSAVE_DEBOUNCE_MS
+  // depois da última tecla, e fechar a janela grava o que ainda estiver pendente. Só o admin
+  // grava o JSON da nota (níveis inferiores gravam só o estado por item), igual ao lock.
+  const [noteAutoSave, setNoteAutoSave] = useState<NoteAutoSaveState>({ kind: 'idle' });
+  const noteAutoSaveEnabled = !!viewingReviewNote && !!colaboradorId && !noteLockBlockedBy && isAdminRole;
+  // Refs pra sempre usar a versão mais recente sem recriar timers a cada tecla digitada.
   const persistNoteRef = useRef(persistNote);
   useEffect(() => { persistNoteRef.current = persistNote; }, [persistNote]);
+  const currentNoteSaveSignatureRef = useRef(currentNoteSaveSignature);
+  useEffect(() => { currentNoteSaveSignatureRef.current = currentNoteSaveSignature; }, [currentNoteSaveSignature]);
+
+  // Grava só se o que está na tela mudou desde a última gravação.
+  const runNoteAutoSave = useCallback(async () => {
+    const signature = currentNoteSaveSignatureRef.current();
+    if (signature === null || signature === noteSavedSignatureRef.current.signature) return;
+    setNoteAutoSave({ kind: 'saving' });
+    try {
+      await persistNoteRef.current();
+      setNoteAutoSave({ kind: 'saved', at: Date.now() });
+    } catch (err: any) {
+      if (err?.message === EMPRESA_REQUIRED_MSG) setNoteAutoSave({ kind: 'needs_company' });
+      else setNoteAutoSave({ kind: 'error', message: err?.message || 'Erro ao salvar a nota.' });
+    }
+  }, []);
+  const runNoteAutoSaveRef = useRef(runNoteAutoSave);
+
   useEffect(() => {
-    // Só o admin mantém o lock e o autosave da nota (o JSON só é gravado por ele).
+    if (!viewingReviewNote) { noteSavedSignatureRef.current = { noteId: null, signature: null }; return; }
+    if (!noteAutoSaveEnabled) return;
+    // Nota recém-aberta: o estado inicial vira a referência ("já salvo"), pra só abrir e
+    // fechar uma nota não gravar nada (nem criar no banco um manifesto novo vazio).
+    if (noteSavedSignatureRef.current.noteId !== viewingReviewNote.id) {
+      noteSavedSignatureRef.current = { noteId: viewingReviewNote.id, signature: currentNoteSaveSignature() };
+      setNoteAutoSave({ kind: 'idle' });
+      return;
+    }
+    const timer = setTimeout(() => { runNoteAutoSaveRef.current(); }, NOTE_AUTOSAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentNoteSaveSignature, noteAutoSaveEnabled]);
+
+  // Fechar a janela: grava na hora o que ainda não foi salvo (sem esperar o debounce). Chamar
+  // ANTES de setViewingReviewNote(null) — usa o estado da tela no momento do clique.
+  const flushNoteAutoSave = useCallback(() => {
+    if (!noteAutoSaveEnabled) return;
+    const signature = currentNoteSaveSignature();
+    if (signature === null || signature === noteSavedSignatureRef.current.signature) return;
+    persistNote().catch((err: any) => {
+      setNotification({
+        type: 'error',
+        message: err?.message === EMPRESA_REQUIRED_MSG
+          ? 'A nota foi fechada sem salvar: defina a Empresa (aba Recebimento) para gravar as alterações.'
+          : `Não foi possível salvar as últimas alterações da nota: ${err?.message || 'erro desconhecido'}`,
+      });
+    });
+  }, [noteAutoSaveEnabled, currentNoteSaveSignature, persistNote]);
+
+  // Heartbeat (renova meu lock) enquanto a nota estiver aberta. Aproveita o mesmo timer pra
+  // tentar de novo uma gravação automática que tenha falhado (só grava se houver pendência).
+  useEffect(() => {
     if (!viewingReviewNote || !colaboradorId || noteLockBlockedBy || !isAdminRole) return;
     const noteId = viewingReviewNote.id;
-    const tick = async () => {
+    const tick = () => {
       supabase.from('review_notes').update({ locked_at: new Date().toISOString() }).eq('id', noteId).eq('locked_by_id', colaboradorId).then(() => {});
-      try {
-        await persistNoteRef.current();
-      } catch (err: any) {
-        if (err?.message !== EMPRESA_REQUIRED_MSG) console.warn('[autosave] Falha ao salvar nota automaticamente:', err?.message);
-      }
+      runNoteAutoSaveRef.current();
     };
     const intervalId = setInterval(tick, NOTE_LOCK_HEARTBEAT_MS);
     return () => clearInterval(intervalId);
@@ -11344,7 +11470,7 @@ export default function Page() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => { releaseNoteLock(); setViewingReviewNote(null); setConfirmDeleteNote(false); setShowMobileNoteView(false); resetNoteHistory(); setNoteSupplierMappings([]); }}
+              onClick={() => { flushNoteAutoSave(); releaseNoteLock(); setViewingReviewNote(null); setConfirmDeleteNote(false); setShowMobileNoteView(false); resetNoteHistory(); setNoteSupplierMappings([]); }}
               className="absolute inset-0 bg-black/75 backdrop-blur-md"
             />
             <motion.div
@@ -11485,7 +11611,7 @@ export default function Page() {
                     );
                   })()}
                   <button
-                    onClick={() => { releaseNoteLock(); setViewingReviewNote(null); setConfirmDeleteNote(false); setShowMobileNoteView(false); resetNoteHistory(); setNoteSupplierMappings([]); setNoteEditorTab('produtos'); }}
+                    onClick={() => { flushNoteAutoSave(); releaseNoteLock(); setViewingReviewNote(null); setConfirmDeleteNote(false); setShowMobileNoteView(false); resetNoteHistory(); setNoteSupplierMappings([]); setNoteEditorTab('produtos'); }}
                     title="Fechar"
                     className="w-8 h-8 flex items-center justify-center border border-on-surface/[0.11] text-on-surface/40 hover:bg-[#D81E1E]/[0.09] hover:text-[#D81E1E] hover:border-[#D81E1E]/25 active:scale-[0.93] transition-all duration-[130ms]"
                   >
@@ -15019,16 +15145,20 @@ export default function Page() {
                     </button>
                   )}
 
-                  <button
-                    disabled={savingNote}
-                    onClick={handleSaveNote}
-                    className="px-6 py-3 bg-primary text-white font-black rounded-xl hover:bg-primary/90 transition-all shadow-lg flex items-center gap-2 disabled:opacity-60"
-                  >
-                    {savingNote
-                      ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Salvando...</>
-                      : <><Save size={16} />Salvar</>
-                    }
-                  </button>
+                  {noteAutoSaveEnabled ? (
+                    <NoteAutoSaveStatus state={noteAutoSave} onRetry={runNoteAutoSave} />
+                  ) : (
+                    <button
+                      disabled={savingNote}
+                      onClick={handleSaveNote}
+                      className="px-6 py-3 bg-primary text-white font-black rounded-xl hover:bg-primary/90 transition-all shadow-lg flex items-center gap-2 disabled:opacity-60"
+                    >
+                      {savingNote
+                        ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Salvando...</>
+                        : <><Save size={16} />Salvar</>
+                      }
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -16245,9 +16375,11 @@ export default function Page() {
             }}
             setNote={(n) => setViewingReviewNote(n as any)}
             companies={companies}
-            onClose={() => { releaseNoteLock(); setShowMobileNoteView(false); setViewingReviewNote(null); }}
+            onClose={() => { flushNoteAutoSave(); releaseNoteLock(); setShowMobileNoteView(false); setViewingReviewNote(null); }}
             onSave={handleSaveNote}
             savingNote={savingNote}
+            autoSave={noteAutoSaveEnabled ? noteAutoSave : null}
+            onRetryAutoSave={runNoteAutoSave}
             onDelete={handleDeleteNote}
             onChangeStatus={changeNoteStatus}
             savingStatus={savingNoteStatus}

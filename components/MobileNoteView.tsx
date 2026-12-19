@@ -8,6 +8,7 @@ import {
   List, Keyboard, Minus, Package, Pencil, Plus, Ruler, Save, Search, ShieldCheck, Trash2, X, Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { NoteAutoSaveStatus, type NoteAutoSaveState } from '@/components/shared/NoteAutoSaveStatus';
 import { getNoteStatus, STATUS_META, StatusIcon, type ReviewNote, type NoteStatus } from '@/components/requests/LogisticsCenter';
 import { EanProblemButton, type EanProblem } from '@/components/shared/EanProblemButton';
 import type { EanCodeEntry } from '@/components/shared/EanCodesEditor';
@@ -126,6 +127,9 @@ interface MobileNoteViewProps {
   onClose: () => void;
   onSave: () => Promise<void>;
   savingNote: boolean;
+  /** Salvamento automático (admin): quando presente, substitui o botão "Salvar nota". */
+  autoSave?: NoteAutoSaveState | null;
+  onRetryAutoSave?: () => void;
   onDelete: () => Promise<void>;
   /** Situação de Entrada — aba "Recebimento", só disponível no modo Administrador */
   onChangeStatus: (noteId: string, status: NoteStatus) => Promise<void> | void;
@@ -551,7 +555,7 @@ export function MobileNoteView({
   verified, setVerified, reviewTimestamps, setReviewTimestamps, units, multipliers, distribuicao, setDistribuicao,
   distribMode, setDistribMode,
   mode, onModeChange, adjColumns, onAddAdjColumn, onRemoveAdjColumn, onDownload,
-  setNote, companies = [], onClose, onSave, savingNote, onDelete, onVarios,
+  setNote, companies = [], onClose, onSave, savingNote, autoSave = null, onRetryAutoSave, onDelete, onVarios,
   onChangeStatus, savingStatus = false, onAddRow,
   eanProblems = [],
   onReportEanProblem,
@@ -3095,16 +3099,20 @@ export function MobileNoteView({
             {/* ações */}
             <SectionLabel>Ações</SectionLabel>
             <div className="mx-4 space-y-2">
-              <button
-                disabled={savingNote}
-                onClick={onSave}
-                className="w-full flex items-center justify-center gap-2 py-4 bg-[#D81E1E] text-white font-black rounded-2xl shadow-lg shadow-[#D81E1E]/20 active:scale-[0.97] transition-transform disabled:opacity-50"
-              >
-                {savingNote
-                  ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Salvando...</>
-                  : <><Save size={16} />Salvar nota</>
-                }
-              </button>
+              {autoSave ? (
+                <NoteAutoSaveStatus state={autoSave} onRetry={() => onRetryAutoSave?.()} variant="mobile" />
+              ) : (
+                <button
+                  disabled={savingNote}
+                  onClick={onSave}
+                  className="w-full flex items-center justify-center gap-2 py-4 bg-[#D81E1E] text-white font-black rounded-2xl shadow-lg shadow-[#D81E1E]/20 active:scale-[0.97] transition-transform disabled:opacity-50"
+                >
+                  {savingNote
+                    ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Salvando...</>
+                    : <><Save size={16} />Salvar nota</>
+                  }
+                </button>
+              )}
 
               {isAdmin && (
                 <button
