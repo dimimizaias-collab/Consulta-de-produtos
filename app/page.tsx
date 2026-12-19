@@ -16,7 +16,7 @@ import { ProductAlterationModal } from '@/components/requests/ProductAlterationM
 import { LogisticsCenter, ReviewNote, getNoteStatus, STATUS_META, StatusIcon, noteHasUnpricedLinkedItems, type NoteStatus } from '@/components/requests/LogisticsCenter';
 import { ReceivedDateField } from '@/components/requests/ReceivedDateField';
 import { QuickEditItemModal, observationReasonLabel } from '@/components/requests/QuickEditItemModal';
-import { LabelPrintModal, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
+import { LabelPrintModal, TEMPLATE_LABELS, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
 // Pedidos de Compra — DESATIVADO da navegação (ver components/Sidebar.tsx). Import e componente mantidos para reativação futura.
 import { PurchaseOrderManager } from '@/components/orders/PurchaseOrderManager';
 import { SettingsPage } from '@/components/settings/SettingsPage';
@@ -31,7 +31,7 @@ import { MobileBulkTable } from '@/components/inventory/MobileBulkTable';
 import { MobileTypeModal } from '@/components/tasks/MobileTypeModal';
 import { MobileTaskPage, type TaskDraft } from '@/components/tasks/MobileTaskPage';
 import { FilaImpressaoModal, type PrintQueueSubmission, type PrintQueueItem } from '@/components/inventory/FilaImpressaoModal';
-import { ProductPrintRequestModal } from '@/components/inventory/ProductPrintRequestModal';
+import { ProductPrintRequestModal, type PrintRequestUser, type PrintSolicitation } from '@/components/inventory/ProductPrintRequestModal';
 import { EanProblemButton, type EanProblem } from '@/components/shared/EanProblemButton';
 import { EanCodesEditor, type EanCodeEntry } from '@/components/shared/EanCodesEditor';
 import { MotherProductsTab } from '@/components/inventory/MotherProductsTab';
@@ -1949,18 +1949,79 @@ export default function Page() {
     return () => { document.body.style.overflow = ''; };
   }, [viewingReviewNote, showEstoqueLayoutPicker, linkingItemIdx]);
 
+  // Avisos visíveis para mim: os gerais (sem destinatário) + os direcionados a mim
+  // (recipient_id = meu hr_employees.id). Se a coluna recipient_id ainda não existir no banco
+  // (script 20261219_print_request_notifications.sql não executado), cai na busca antiga.
+  const colaboradorIdRef = useRef<string | null>(null);
+  const isMyNotification = (n: any) => !n.recipient_id || n.recipient_id === colaboradorIdRef.current;
   const fetchNotifications = async () => {
-    const { data, error } = await supabase
-      .from('notifications')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(100);
+    const me = colaboradorIdRef.current;
+    const base = () => supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(100);
+    let { data, error } = await (me ? base().or(`recipient_id.is.null,recipient_id.eq.${me}`) : base().is('recipient_id', null));
+    if (error) ({ data, error } = await base());
     if (error) {
       console.warn('[Notificações] Tabela indisponível:', error.message);
       return;
     }
-    if (data) setAppNotifications(data as AppNotification[]);
+    if (data) setAppNotifications((data as AppNotification[]).filter(isMyNotification));
   };
+
+  // Usuários que podem receber um pedido de impressão ("Solicitar a"): logins ativos, com o
+  // nome do funcionário vinculado. id = hr_employees.id (o mesmo de colaboradorId).
+  const [printRequestUsers, setPrintRequestUsers] = useState<PrintRequestUser[]>([]);
+  useEffect(() => {
+    colaboradorIdRef.current = colaboradorId;
+    if (!colaboradorId) return;
+    fetchNotifications();
+    (async () => {
+      const { data: logins } = await supabase.from('usuarios').select('employee_id').eq('ativo', true);
+      const ids = Array.from(new Set((logins || []).map((u: any) => u.employee_id).filter(Boolean)));
+      if (ids.length === 0) return;
+      const { data: employees } = await supabase.from('hr_employees').select('id, nome').in('id', ids);
+      setPrintRequestUsers(((employees || []) as any[])
+        .filter(e => e.nome)
+        .map(e => ({ id: e.id, nome: e.nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')));
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colaboradorId]);
+
+  // Realtime: aviso novo para mim aparece na hora (e vira um toast); pedidos de impressão
+  // (tabela requests) atualizam a página Requisições em todos os computadores. Requer as duas
+  // tabelas na publicação (supabase/migrations/20261219_print_request_notifications.sql).
+  useEffect(() => {
+    if (!colaboradorId) return;
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder')) return;
+    let requestsTimer: ReturnType<typeof setTimeout> | null = null;
+    let subscribedOnce = false;
+    const channel = supabase
+      .channel(`notifications-${colaboradorId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload: any) => {
+        const row = payload.new as AppNotification;
+        if (!row?.id || !isMyNotification(row)) return;
+        setAppNotifications(prev => prev.some(n => n.id === row.id) ? prev : [row, ...prev]);
+        // Aviso que eu mesmo gerei (ex.: me marquei no pedido) não precisa de toast.
+        if (row.recipient_id && row.sender_id !== colaboradorId) {
+          setNotification({ type: 'success', message: `${row.title}${row.body ? ` — ${row.body}` : ''}` });
+        }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, () => {
+        if (requestsTimer) clearTimeout(requestsTimer);
+        requestsTimer = setTimeout(() => { void fetchRequests(); }, 400);
+      })
+      .subscribe(status => {
+        // Ao reconectar, busca o que chegou enquanto estava offline.
+        if (status === 'SUBSCRIBED') {
+          if (subscribedOnce) { void fetchNotifications(); void fetchRequests(); }
+          subscribedOnce = true;
+        }
+      });
+    return () => {
+      if (requestsTimer) clearTimeout(requestsTimer);
+      supabase.removeChannel(channel);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colaboradorId]);
 
   // Estado por item (review_note_items): escreve só na linha do item, nunca no JSON da nota.
   const upsertNoteItemStates = async (noteId: string, rows: Array<{ item_idx: number } & Record<string, any>>) => {
@@ -2124,13 +2185,28 @@ export default function Page() {
   // etiqueta (e da mesma loja de preço), os produtos entram nele — o mesmo produto/tamanho/
   // etiqueta soma a quantidade; senão cria um pedido novo. Lê os pendentes do banco na hora
   // pra não juntar num pedido que outra pessoa acabou de imprimir.
-  const handleSendPrintQueue = async (payload: PrintQueueSubmission) => {
+  //
+  // Quem pediu e para quem (campo "Solicitar a" da janela Pedir impressão) fica em
+  // requested_changes.solicitations — um registro por pedido feito, mesmo com o cartão juntando
+  // vários. Cada usuário marcado recebe um aviso (notifications, recipient_id) que chega na hora
+  // pelo Realtime; quem pediu é avisado quando o pedido for impresso (handlePrintQueuePrinted).
+  const handleSendPrintQueue = async (payload: PrintQueueSubmission, meta?: { assignees: PrintRequestUser[] }) => {
+    const assignees = meta?.assignees ?? [];
+    const solicitation: PrintSolicitation = {
+      id: crypto.randomUUID(),
+      at: new Date().toISOString(),
+      by_id: colaboradorId || null,
+      by_name: colaboradorNome || null,
+      to: assignees.map(u => ({ id: u.id, name: u.nome })),
+      items: payload.items.map(it => ({ name: it.name, qty: it.qty })),
+    };
     try {
       const sameItem = (a: PrintQueueItem, b: PrintQueueItem) =>
         a.product_id === b.product_id && a.size === b.size && a.name === b.name && a.sku === b.sku && a.ean === b.ean
         && (a.price_override ?? null) === (b.price_override ?? null) && (a.price_unit ?? null) === (b.price_unit ?? null);
       const countOf = (items: PrintQueueItem[]) => items.reduce((acc, item) => acc + (item.qty || 0), 0);
       const companyKey = payload.price_company_id || null;
+      let requestId: string | null = null;
 
       const { data: pending, error: readError } = await supabase
         .from('requests')
@@ -2153,12 +2229,14 @@ export default function Page() {
           if (idx >= 0) items[idx] = { ...items[idx], qty: (items[idx].qty || 0) + incoming.qty };
           else items.push(incoming);
         }
+        const solicitations = [...(Array.isArray(changes.solicitations) ? changes.solicitations : []), solicitation];
         const { error } = await supabase.from('requests')
-          .update({ requested_changes: JSON.stringify({ ...changes, items, count: countOf(items) }) })
+          .update({ requested_changes: JSON.stringify({ ...changes, items, count: countOf(items), solicitations }) })
           .eq('id', target.id);
         if (error) throw error;
+        requestId = target.id;
       } else {
-        const { error } = await supabase.from('requests').insert([{
+        const { data: inserted, error } = await supabase.from('requests').insert([{
           product_id: null,
           requested_changes: JSON.stringify({
             is_print_queue: true,
@@ -2166,35 +2244,93 @@ export default function Page() {
             items: payload.items,
             ...(companyKey ? { price_company_id: companyKey } : {}),
             count: countOf(payload.items),
+            solicitations: [solicitation],
           }),
           status: 'pending',
-        }]);
+        }]).select('id').single();
         if (error) throw error;
+        requestId = inserted?.id ?? null;
       }
       await fetchRequests();
-      setNotification({
-        type: 'success',
-        message: target ? 'Adicionado ao pedido de impressão pendente deste formato!' : 'Pedido de impressão enviado para Requisições!',
-      });
+
+      // Avisos para quem foi marcado em "Solicitar a".
+      let notifyFailed = false;
+      if (assignees.length > 0) {
+        const totalQty = countOf(payload.items);
+        const names = payload.items.map(it => it.name).filter(Boolean);
+        const what = names.length === 1 ? names[0] : `${names.length} produtos`;
+        const { error: notifError } = await supabase.from('notifications').insert(assignees.map(u => ({
+          type: 'print_request',
+          title: 'Pedido de impressão para você',
+          body: `${colaboradorNome || 'Alguém'} pediu ${totalQty} etiqueta${totalQty !== 1 ? 's' : ''} de ${what} · ${TEMPLATE_LABELS[payload.template]}`,
+          recipient_id: u.id,
+          sender_id: colaboradorId || null,
+          sender_name: colaboradorNome || null,
+          request_id: requestId,
+          read: false,
+        })));
+        if (notifError) { notifyFailed = true; console.error('[Pedido de impressão] aviso não enviado:', notifError.message); }
+      }
+
+      setNotification(notifyFailed
+        ? { type: 'error', message: 'Pedido enviado, mas o aviso aos usuários falhou — o script supabase/migrations/20261219_print_request_notifications.sql já foi executado no Supabase?' }
+        : {
+            type: 'success',
+            message: `${target ? 'Adicionado ao pedido pendente deste formato' : 'Pedido de impressão enviado para Requisições'}${assignees.length > 0 ? ` · ${assignees.length} usuário${assignees.length !== 1 ? 's' : ''} avisado${assignees.length !== 1 ? 's' : ''}` : ''}!`,
+          });
     } catch (err: any) {
       setNotification({ type: 'error', message: `Não foi possível enviar o pedido de impressão: ${err?.message || 'erro desconhecido'}` });
       throw err;
     }
   };
 
+  // Pedido impresso (botão Imprimir do módulo Etiquetas aberto a partir de Requisições): sai da
+  // lista e quem pediu é avisado — cada solicitante uma vez, menos quem acabou de imprimir.
   const handlePrintQueuePrinted = async (requestId: string) => {
+    const { data: row } = await supabase.from('requests').select('requested_changes').eq('id', requestId).maybeSingle();
     const { error } = await supabase.from('requests').delete().eq('id', requestId);
     if (error) throw error;
     await fetchRequests();
+
+    let changes: any = {};
+    try { changes = JSON.parse(row?.requested_changes || '{}'); } catch { /* ignora */ }
+    const solicitations: PrintSolicitation[] = Array.isArray(changes.solicitations) ? changes.solicitations : [];
+    const requesters = new Map<string, PrintSolicitation[]>();
+    for (const s of solicitations) {
+      if (!s.by_id || s.by_id === colaboradorId) continue;
+      requesters.set(s.by_id, [...(requesters.get(s.by_id) ?? []), s]);
+    }
+    if (requesters.size === 0) return;
+    const template = TEMPLATE_LABELS[(changes.template || 'gondola') as LabelTemplate] ?? 'Etiqueta';
+    const { error: notifError } = await supabase.from('notifications').insert(Array.from(requesters.entries()).map(([byId, list]) => {
+      const names = Array.from(new Set(list.flatMap(s => s.items.map(it => it.name)).filter(Boolean)));
+      const what = names.length === 1 ? names[0] : `${names.length} produtos`;
+      return {
+        type: 'print_done',
+        title: 'Impressão concluída',
+        body: `${colaboradorNome || 'Alguém'} imprimiu as etiquetas de ${what} que você pediu · ${template}`,
+        recipient_id: byId,
+        sender_id: colaboradorId || null,
+        sender_name: colaboradorNome || null,
+        request_id: requestId,
+        read: false,
+      };
+    }));
+    if (notifError) console.error('[Pedido de impressão] aviso de conclusão não enviado:', notifError.message);
   };
 
   // Grava a fila (possivelmente com itens adicionados/ajustados) de volta no
   // pedido pendente de origem, sem imprimir — pra quem criou ou outra pessoa
   // poder voltar depois e completar os itens antes de mandar pra impressão.
   const handleSavePrintQueue = async (requestId: string, payload: PrintQueueSubmission) => {
+    // Mantém quem pediu/para quem (solicitations) — a fila salva só traz os itens.
+    const { data: current } = await supabase.from('requests').select('requested_changes').eq('id', requestId).maybeSingle();
+    let solicitations: PrintSolicitation[] = [];
+    try { solicitations = JSON.parse(current?.requested_changes || '{}').solicitations ?? []; } catch { /* ignora */ }
     const { error } = await supabase.from('requests')
       .update({
         requested_changes: JSON.stringify({
+          ...(solicitations.length > 0 ? { solicitations } : {}),
           is_print_queue: true,
           template: payload.template,
           items: payload.items,
@@ -2582,8 +2718,11 @@ export default function Page() {
     }
   };
 
+  // Só marca os avisos que eu vejo — os direcionados a outra pessoa continuam não lidos para ela.
   const handleMarkAllNotificationsRead = async () => {
-    await supabase.from('notifications').update({ read: true }).eq('read', false);
+    const ids = appNotifications.filter(n => !n.read).map(n => n.id);
+    if (ids.length === 0) return;
+    await supabase.from('notifications').update({ read: true }).in('id', ids);
     setAppNotifications(prev => prev.map(n => ({ ...n, read: true })));
   };
 
@@ -7547,6 +7686,7 @@ export default function Page() {
                 <NotificationsPage
                   notifications={appNotifications}
                   onGoToNote={handleGoToNote}
+                  onGoToRequests={() => setActiveTab('Requisições')}
                   onMarkAllRead={handleMarkAllNotificationsRead}
                 />
             ) : activeTab === 'Configurações' ? (
@@ -9445,6 +9585,8 @@ export default function Page() {
         product={printRequestTarget?.product ?? null}
         priceCompanyId={printRequestTarget?.priceCompanyId}
         priceCompanyName={printRequestTarget?.priceCompanyName}
+        users={printRequestUsers}
+        currentUserId={colaboradorId}
         onClose={() => setPrintRequestTarget(null)}
         onSubmit={handleSendPrintQueue}
       />

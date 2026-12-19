@@ -339,6 +339,10 @@ export function RequestCenter({
     const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
     const companyName = rc.price_company_id ? companies.find(c => c.id === rc.price_company_id)?.nome_fantasia : null;
     const shown = 6;
+    // Quem pediu / para quem (campo "Solicitar a"), juntando os pedidos que caíram neste cartão.
+    const solicitations: any[] = Array.isArray(rc.solicitations) ? rc.solicitations : [];
+    const requesters = Array.from(new Set(solicitations.map(s => s.by_name).filter(Boolean))) as string[];
+    const assignees = Array.from(new Set(solicitations.flatMap(s => (s.to || []).map((t: any) => t.name)).filter(Boolean))) as string[];
 
     return (
       <motion.div
@@ -373,6 +377,16 @@ export function RequestCenter({
             text={`${count} etiqueta${count !== 1 ? 's' : ''}`}
             sub={`${items.length} produto${items.length !== 1 ? 's' : ''} · ${TEMPLATE_TITLES[rc.template] || 'Gôndola'}`}
           />
+          {(requesters.length > 0 || assignees.length > 0) && (
+            <div className="flex flex-col gap-0.5 text-[11px] font-semibold text-on-surface/55">
+              {requesters.length > 0 && (
+                <span className="truncate"><span className="text-on-surface/35 uppercase text-[9px] font-black tracking-[0.08em] mr-1">Pedido por</span>{requesters.join(', ')}</span>
+              )}
+              {assignees.length > 0 && (
+                <span className="truncate"><span className="text-on-surface/35 uppercase text-[9px] font-black tracking-[0.08em] mr-1">Para</span><span className="text-[#D81E1E] font-extrabold">{assignees.join(', ')}</span></span>
+              )}
+            </div>
+          )}
           {items.length > 0 && (
             <div className={cn('border max-h-[180px] overflow-y-auto', BORDER, SUB)}>
               {items.slice(0, shown).map((item, idx) => (

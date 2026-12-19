@@ -1,6 +1,6 @@
 'use client';
 
-import { Bell, CheckCheck, ArrowRight, Package } from 'lucide-react';
+import { Bell, CheckCheck, ArrowRight, Package, Printer, CheckCircle2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '@/lib/utils';
 
@@ -13,13 +13,22 @@ export interface AppNotification {
   note_file_name: string | null;
   read: boolean;
   created_at: string;
+  // Avisos direcionados (pedidos de impressão) — ver supabase/migrations/20261219_print_request_notifications.sql.
+  // recipient_id nulo = aviso geral, que todo mundo vê.
+  recipient_id?: string | null;
+  sender_id?: string | null;
+  sender_name?: string | null;
+  request_id?: string | null;
 }
 
 interface NotificationsPageProps {
   notifications: AppNotification[];
   onGoToNote: (noteId: string) => void;
+  onGoToRequests?: () => void;
   onMarkAllRead: () => void;
 }
+
+const isPrintNotification = (n: AppNotification) => n.type === 'print_request' || n.type === 'print_done';
 
 function timeAgo(dateStr: string): string {
   const diff = Date.now() - new Date(dateStr).getTime();
@@ -32,7 +41,7 @@ function timeAgo(dateStr: string): string {
   return `há ${days} dia${days > 1 ? 's' : ''}`;
 }
 
-export function NotificationsPage({ notifications, onGoToNote, onMarkAllRead }: NotificationsPageProps) {
+export function NotificationsPage({ notifications, onGoToNote, onGoToRequests, onMarkAllRead }: NotificationsPageProps) {
   const unread = notifications.filter(n => !n.read).length;
 
   return (
@@ -89,7 +98,7 @@ export function NotificationsPage({ notifications, onGoToNote, onMarkAllRead }: 
                     "w-11 h-11 rounded-2xl flex items-center justify-center shrink-0",
                     n.read ? "bg-on-surface/5 text-on-surface/30" : "bg-primary/10 text-primary"
                   )}>
-                    <Package size={20} />
+                    {isPrintNotification(n) ? (n.type === 'print_done' ? <CheckCircle2 size={20} /> : <Printer size={20} />) : <Package size={20} />}
                   </div>
 
                   {/* Conteúdo */}
@@ -115,6 +124,24 @@ export function NotificationsPage({ notifications, onGoToNote, onMarkAllRead }: 
                         </span>
                       </div>
                     </div>
+
+                    {/* Rodapé — pedido de impressão: quem pediu/imprimiu + atalho para Requisições */}
+                    {isPrintNotification(n) && (
+                      <div className="mt-3 pt-3 border-t border-on-surface/[0.04] flex items-center justify-between">
+                        <p className="text-[10px] font-bold text-on-surface/40 uppercase tracking-widest truncate">
+                          {n.sender_name ? `${n.type === 'print_done' ? 'Impresso por' : 'Solicitado por'} ${n.sender_name}` : 'Pedido de impressão'}
+                        </p>
+                        {onGoToRequests && n.type === 'print_request' && (
+                          <button
+                            onClick={onGoToRequests}
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-white rounded-xl text-[11px] font-black hover:bg-on-surface transition-all shadow-md shadow-primary/20 active:scale-95 whitespace-nowrap ml-3"
+                          >
+                            Ver pedidos
+                            <ArrowRight size={11} />
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {/* Rodapé do card */}
                     {n.note_id && (
