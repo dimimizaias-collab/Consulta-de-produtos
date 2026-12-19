@@ -72,6 +72,78 @@ const EMPRESA_REQUIRED_MSG = 'Selecione a Empresa antes de salvar a nota.';
 const NOTE_LOCK_TTL_MS = 2 * 60 * 1000;
 const NOTE_LOCK_HEARTBEAT_MS = 45 * 1000;
 
+// ── Edição simultânea do cadastro de produto ──
+// Campos de `products` que a janela de edição mostra, no formato do formulário (editingProduct).
+// stock: só valem quando a empresa padrão está selecionada (com outra loja, preço/estoque vêm de
+// product_company_stock e não de products).
+type EditRemoteNotice = { field: string; label: string; value: any; mine?: any; conflict: boolean };
+const EDIT_REMOTE_FIELDS: { key: string; label: string; kind?: 'money' | 'num' | 'image' | 'manufacturer'; stock?: boolean }[] = [
+  { key: 'name', label: 'Nome' },
+  { key: 'sku', label: 'SKU' },
+  { key: 'ean', label: 'EAN' },
+  { key: 'ncm', label: 'NCM' },
+  { key: 'image', label: 'Imagem', kind: 'image' },
+  { key: 'status', label: 'Status' },
+  { key: 'location', label: 'Localização' },
+  { key: 'category', label: 'Categoria' },
+  { key: 'subcategory', label: 'Subcategoria' },
+  { key: 'manufacturerId', label: 'Fabricante', kind: 'manufacturer' },
+  { key: 'composicao', label: 'Composição' },
+  { key: 'minStock', label: 'Estoque mínimo', kind: 'num' },
+  { key: 'price', label: 'Preço de venda', kind: 'money', stock: true },
+  { key: 'count', label: 'Estoque', kind: 'num', stock: true },
+];
+// Linha de products (crua ou já mapeada pela lista) → valores no formato do formulário.
+const editFormValuesFromRow = (row: any): Record<string, any> => ({
+  name: row.name ?? '',
+  sku: row.sku ?? '',
+  ean: row.ean || '',
+  ncm: row.ncm ?? null,
+  image: row.image ?? null,
+  status: row.status ?? '',
+  location: row.location ?? '',
+  category: row.category || 'Geral',
+  subcategory: row.subcategory || 'Geral',
+  manufacturerId: row.manufacturer_id ?? null,
+  composicao: row.composicao ?? null,
+  minStock: row.min_stock ?? null,
+  price: Number(row.price) || 0,
+  count: Number(row.count) || 0,
+});
+// Valores atuais do formulário, no mesmo formato da base (inclui costPrice, que é só da empresa).
+const editFormValuesFromForm = (p: any): Record<string, any> => ({
+  name: p.name ?? '',
+  sku: p.sku ?? '',
+  ean: p.ean || '',
+  ncm: p.ncm ?? null,
+  image: p.image ?? null,
+  status: p.status ?? '',
+  location: p.location ?? '',
+  category: p.category || 'Geral',
+  subcategory: p.subcategory || 'Geral',
+  manufacturerId: p.manufacturerId ?? null,
+  composicao: p.composicao ?? null,
+  minStock: p.minStock ?? null,
+  price: Number(p.price) || 0,
+  count: Number(p.count) || 0,
+  costPrice: Number(p.costPrice) || 0,
+});
+const isBlankValue = (v: any) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
+const sameEditValue = (a: any, b: any) => {
+  if (isBlankValue(a) && isBlankValue(b)) return true;
+  if (isBlankValue(a) || isBlankValue(b)) return false;
+  if (typeof a === 'number' || typeof b === 'number') return Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005;
+  return String(a).trim() === String(b).trim();
+};
+const sameMoney = (a: any, b: any) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005;
+// Coluna de products → campo do formulário de onde ela sai (para gravar só o que mudou).
+const PRODUCT_COLUMN_FORM_KEY: Record<string, string> = {
+  sku: 'sku', internal_code: 'sku', name: 'name', image: 'image', status: 'status', location: 'location',
+  ean: 'ean', ncm: 'ncm', category: 'category', subcategory: 'subcategory', brand: 'manufacturerId',
+  manufacturer_id: 'manufacturerId', composicao: 'composicao', min_stock: 'minStock',
+  count: 'count', is_low: 'count', price: 'price',
+};
+
 // Evita que o scroll do mouse altere valores de campos numéricos por acidente
 // (comportamento nativo do input[type=number] ao rolar com o cursor sobre o campo).
 const blockWheelChange = (e: React.WheelEvent<HTMLInputElement>) => e.currentTarget.blur();
@@ -1187,6 +1259,13 @@ export default function Page() {
   const [editProductPriceDisplay, setEditProductPriceDisplay] = useState('');
   const [editProductCostPriceDisplay, setEditProductCostPriceDisplay] = useState('');
   const [editingProduct, setEditingProduct] = useState<any>(null);
+  // Proteção contra edição simultânea do cadastro: editBaseRef guarda os valores do banco que a
+  // janela carregou (formato do formulário). Mudança que chega pelo Realtime atualiza os campos que
+  // o usuário não mexeu e avisa; ao salvar, só vão para o banco os campos que diferem dessa base.
+  const editBaseRef = useRef<Record<string, any> | null>(null);
+  const editingProductIdRef = useRef<string | null>(null);
+  const [remoteProductRow, setRemoteProductRow] = useState<any>(null);
+  const [editRemoteNotices, setEditRemoteNotices] = useState<EditRemoteNotice[]>([]);
   const [editingProductExtraEans, setEditingProductExtraEans] = useState<EanCodeEntry[]>([]);
   const [editingEanCopied, setEditingEanCopied] = useState(false);
   const copyEditingEan = () => {
@@ -1693,6 +1772,8 @@ export default function Page() {
         }
         const row = payload.new;
         if (!row?.id) return;
+        // Produto aberto na janela de edição: entrega a linha para a proteção de edição simultânea.
+        if (editingProductIdRef.current === row.id) setRemoteProductRow({ ...row, _receivedAt: Date.now() });
         setProducts(prev => {
           const existing: any = prev.find((p: any) => p.id === row.id);
           const extraEans = existing?.extraEans || [];
@@ -3068,15 +3149,35 @@ export default function Page() {
         updated_at: new Date().toISOString(),
       };
 
-      const { error } = await supabase
-        .from('products')
-        .update(productToUpdate)
-        .eq('id', editingProduct.id);
+      // Grava em products só as colunas cujo campo o usuário alterou em relação ao que a janela
+      // carregou (editBaseRef, mantida em dia pelo Realtime). Assim um preço enviado de outro
+      // computador enquanto a janela estava aberta não é sobrescrito pelo valor antigo.
+      const editBase = editBaseRef.current;
+      const formNow = editFormValuesFromForm({ ...editingProduct, count: editCount, price: editPrice, costPrice: editCostPrice });
+      const formFieldChanged = (formKey: string) => !editBase || !sameEditValue(formNow[formKey], editBase[formKey]);
+      const productPatch: Record<string, any> = {};
+      for (const [col, val] of Object.entries(productToUpdate)) {
+        if (col === 'updated_at') continue;
+        const formKey = PRODUCT_COLUMN_FORM_KEY[col];
+        if (!formKey || formFieldChanged(formKey)) productPatch[col] = val;
+      }
 
-      if (error) throw error;
+      if (Object.keys(productPatch).length > 0) {
+        const { error } = await supabase
+          .from('products')
+          .update({ ...productPatch, updated_at: productToUpdate.updated_at })
+          .eq('id', editingProduct.id);
 
-      // Grava Estoque & Preço da empresa atualmente selecionada — sempre, mesmo quando não é a padrão.
-      if (editProductCompanyId) {
+        if (error) throw error;
+      }
+
+      // Grava Estoque & Preço da empresa selecionada (mesmo quando não é a padrão) — só se o
+      // usuário mexeu em estoque, preço ou custo, pelo mesmo motivo acima.
+      const stockChanged = !editBase
+        || !sameMoney(editCount, editBase.count)
+        || !sameMoney(editPrice, editBase.price)
+        || !sameMoney(editCostPrice, editBase.costPrice);
+      if (editProductCompanyId && stockChanged) {
         await supabase.from('product_company_stock').upsert({
           product_id: editingProduct.id,
           company_id: editProductCompanyId,
@@ -3172,6 +3273,9 @@ export default function Page() {
         status: productToUpdate.status || '',
         min_stock: productToUpdate.min_stock ?? null,
       });
+      // O que acabou de ser salvo vira a nova base da janela (se ela continuar aberta).
+      editBaseRef.current = formNow;
+      setEditRemoteNotices([]);
 
       fetchProducts();
       fetchRequests();
@@ -6610,6 +6714,125 @@ export default function Page() {
     });
   };
 
+  // Qual produto está aberto na janela de edição — lido pelo handler Realtime de products.
+  useEffect(() => {
+    editingProductIdRef.current = showEditModal && editingProduct?.id ? String(editingProduct.id) : null;
+  }, [showEditModal, editingProduct?.id]);
+
+  const fmtEditRemoteValue = (field: string, value: any) => {
+    const def = EDIT_REMOTE_FIELDS.find(f => f.key === field);
+    if (isBlankValue(value)) return '(vazio)';
+    if (def?.kind === 'money') return `R$ ${(Number(value) || 0).toFixed(2).replace('.', ',')}`;
+    if (def?.kind === 'image') return 'nova imagem';
+    if (def?.kind === 'manufacturer') return manufacturers.find(m => m.id === value)?.name || 'outro fabricante';
+    return String(value);
+  };
+
+  const setEditPriceDisplayFrom = (price: number) =>
+    setEditProductPriceDisplay(price > 0 ? price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
+
+  // Mudança no produto aberto feita em outro computador (chega pelo Realtime de products):
+  // - campo que o usuário não mexeu → passa a mostrar o valor novo, com aviso;
+  // - campo que ele mexeu e que também mudou no banco → mantém o dele e avisa do conflito;
+  // A base passa a ser o valor do banco, então salvar só grava o que ele mesmo alterou.
+  useEffect(() => {
+    const row = remoteProductRow;
+    if (!row || !showEditModal || !editingProduct || String(row.id) !== String(editingProduct.id)) return;
+    const base = editBaseRef.current;
+    if (!base) return;
+    const remote = editFormValuesFromRow(row);
+    const primarySelected = !editProductCompanyId || editProductCompanyId === primaryCompanyId;
+    const patch: Record<string, any> = {};
+    const notices: EditRemoteNotice[] = [];
+    for (const f of EDIT_REMOTE_FIELDS) {
+      if (f.stock && !primarySelected) continue;
+      const remoteVal = remote[f.key];
+      const baseVal = base[f.key];
+      const localVal = editingProduct[f.key];
+      if (sameEditValue(remoteVal, baseVal)) continue;          // esse campo não mudou no banco
+      base[f.key] = remoteVal;
+      if (sameEditValue(localVal, remoteVal)) continue;         // já está igual (ex.: eco do próprio salvar)
+      if (sameEditValue(localVal, baseVal)) {                    // usuário não mexeu → aplica
+        patch[f.key] = remoteVal;
+        notices.push({ field: f.key, label: f.label, value: remoteVal, conflict: false });
+      } else {                                                   // os dois mexeram → conflito
+        notices.push({ field: f.key, label: f.label, value: remoteVal, mine: localVal, conflict: true });
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      setEditingProduct((p: any) => (p && String(p.id) === String(row.id) ? { ...p, ...patch } : p));
+      if ('price' in patch) setEditPriceDisplayFrom(Number(patch.price) || 0);
+      if (primarySelected && primaryCompanyId && ('price' in patch || 'count' in patch)) {
+        setEditProductStockCache(prev => prev[primaryCompanyId]
+          ? { ...prev, [primaryCompanyId]: { ...prev[primaryCompanyId], ...('price' in patch ? { price: patch.price } : {}), ...('count' in patch ? { count: patch.count } : {}) } }
+          : prev);
+      }
+      // A auditoria compara com esse snapshot: o que veio de outro computador não é alteração deste usuário.
+      setOriginalProductSnapshot((s: any) => {
+        if (!s) return s;
+        const next = { ...s };
+        const map: Record<string, string> = { name: 'name', sku: 'sku', price: 'price', count: 'count', location: 'location', ean: 'ean', category: 'category', subcategory: 'subcategory', status: 'status', minStock: 'min_stock' };
+        for (const [formKey, snapKey] of Object.entries(map)) if (formKey in patch) next[snapKey] = patch[formKey];
+        if ('manufacturerId' in patch) next.brand = row.brand || '';
+        return next;
+      });
+    }
+    if (notices.length > 0) {
+      setEditRemoteNotices(prev => [...prev.filter(n => !notices.some(x => x.field === n.field)), ...notices]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteProductRow]);
+
+  const applyRemoteEditValue = (notice: EditRemoteNotice) => {
+    setEditingProduct((p: any) => (p ? { ...p, [notice.field]: notice.value } : p));
+    if (notice.field === 'price') setEditPriceDisplayFrom(Number(notice.value) || 0);
+    setEditRemoteNotices(prev => prev.filter(n => n.field !== notice.field));
+  };
+  const dismissEditRemoteNotice = (field: string) => setEditRemoteNotices(prev => prev.filter(n => n.field !== field));
+
+  const renderEditRemoteNotices = (className?: string) => {
+    if (editProductTab !== 'dados' || editRemoteNotices.length === 0) return null;
+    const conflicts = editRemoteNotices.filter(n => n.conflict);
+    const applied = editRemoteNotices.filter(n => !n.conflict);
+    return (
+      <div className={cn('space-y-2', className)}>
+        {applied.length > 0 && (
+          <div className="flex items-start gap-2 px-2.5 py-2 border border-sky-500/35 bg-sky-500/[0.08] text-sky-800 dark:text-sky-300 text-[12px] font-semibold">
+            <RefreshCw size={13} strokeWidth={2.6} className="mt-[2px] shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="font-extrabold">Alterado em outro computador — já atualizado aqui</div>
+              <div className="mt-0.5">
+                {applied.map(n => `${n.label}: ${fmtEditRemoteValue(n.field, n.value)}`).join(' · ')}
+              </div>
+            </div>
+            <button type="button" onClick={() => setEditRemoteNotices(prev => prev.filter(n => n.conflict))} title="Fechar aviso" className="shrink-0 opacity-60 hover:opacity-100">
+              <X size={13} strokeWidth={2.6} />
+            </button>
+          </div>
+        )}
+        {conflicts.map(n => (
+          <div key={n.field} className="flex items-start gap-2 px-2.5 py-2 border border-amber-500/45 bg-amber-500/[0.10] text-amber-900 dark:text-amber-300 text-[12px] font-semibold">
+            <AlertTriangle size={13} strokeWidth={2.6} className="mt-[2px] shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="font-extrabold">{n.label} foi alterado em outro computador enquanto você editava</div>
+              <div className="mt-0.5">
+                No banco: <b>{fmtEditRemoteValue(n.field, n.value)}</b> · O seu: <b>{fmtEditRemoteValue(n.field, n.mine)}</b>
+              </div>
+              <div className="mt-1.5 flex gap-1.5">
+                <button type="button" onClick={() => applyRemoteEditValue(n)} className="px-2 py-0.5 border border-amber-600/50 bg-white/70 dark:bg-white/10 text-[11px] font-extrabold hover:bg-white">
+                  Usar o do banco
+                </button>
+                <button type="button" onClick={() => dismissEditRemoteNotice(n.field)} className="px-2 py-0.5 border border-amber-600/30 text-[11px] font-extrabold hover:bg-white/40">
+                  Manter o meu
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   const openEditModal = (product: any, tab: 'dados' | 'mae' | 'historico' = 'dados') => {
     setEditingProduct({
       ...product,
@@ -6617,6 +6840,9 @@ export default function Page() {
       minStock: product.min_stock ?? null,
       manufacturerId: product.manufacturer_id ?? null,
     });
+    editBaseRef.current = { ...editFormValuesFromRow(product), costPrice: 0 };
+    setEditRemoteNotices([]);
+    setRemoteProductRow(null);
     setEditingProductExtraEans((product.extraEans || []).map((e: any) => ({ ean: e.ean, description: e.description || '' })));
     setEditProductTab(tab);
     setEditProductHistoryEans(
@@ -6670,6 +6896,7 @@ export default function Page() {
           .maybeSingle();
         const next = { count: data?.count || 0, price: parseFloat(data?.price as any) || 0, costPrice: parseFloat((data as any)?.cost_price) || 0 };
         setEditProductStockCache(prev => ({ ...prev, [companyId]: next }));
+        if (editBaseRef.current) Object.assign(editBaseRef.current, { count: next.count, price: next.price, costPrice: next.costPrice });
         setEditingProduct((p: any) => p ? { ...p, count: next.count, price: next.price, costPrice: next.costPrice } : p);
         setEditProductPriceDisplay(next.price > 0 ? next.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
         setEditProductCostPriceDisplay(next.costPrice > 0 ? next.costPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
@@ -6695,6 +6922,7 @@ export default function Page() {
           .maybeSingle();
         const costPrice = parseFloat(data?.cost_price) || 0;
         setEditProductStockCache(prev => ({ ...prev, [primaryCompanyId]: { ...prev[primaryCompanyId], costPrice } }));
+        if (editBaseRef.current) editBaseRef.current.costPrice = costPrice;
         setEditingProduct((p: any) => p ? { ...p, costPrice } : p);
         setEditProductCostPriceDisplay(costPrice > 0 ? costPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
       })();
@@ -6711,7 +6939,14 @@ export default function Page() {
     const prevCostPrice = isNaN(editingProduct.costPrice) ? 0 : (editingProduct.costPrice || 0);
 
     // Persiste a empresa anterior antes de trocar, para não perder edição feita nela nesta sessão.
-    if (prevCompanyId && editingProduct.id) {
+    // Só quando o usuário mexeu em estoque/preço/custo — senão regravaria valores que outro
+    // computador pode ter alterado enquanto a janela estava aberta.
+    const stockBase = editBaseRef.current;
+    const prevStockChanged = !stockBase
+      || !sameMoney(prevCount, stockBase.count)
+      || !sameMoney(prevPrice, stockBase.price)
+      || !sameMoney(prevCostPrice, stockBase.costPrice);
+    if (prevCompanyId && editingProduct.id && prevStockChanged) {
       try {
         await supabase.from('product_company_stock').upsert({
           product_id: editingProduct.id,
@@ -6744,6 +6979,9 @@ export default function Page() {
       setEditProductStockCache(prev => ({ ...prev, [nextCompanyId]: next! }));
     }
     next = next || { count: 0, price: 0, costPrice: 0 };
+    if (editBaseRef.current) Object.assign(editBaseRef.current, { count: next.count, price: next.price, costPrice: next.costPrice });
+    // Avisos de preço/estoque eram da empresa anterior — não valem para a nova.
+    setEditRemoteNotices(prev => prev.filter(n => n.field !== 'price' && n.field !== 'count'));
     setEditingProduct((prev: any) => ({ ...prev, count: next!.count, price: next!.price, costPrice: next!.costPrice }));
     setEditProductPriceDisplay(next.price > 0 ? next.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
     setEditProductCostPriceDisplay(next.costPrice > 0 ? next.costPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
@@ -7357,6 +7595,8 @@ export default function Page() {
                     {editError}
                   </motion.div>
                 )}
+
+                {renderEditRemoteNotices('mx-4 mt-4')}
 
                 {editProductTab === 'dados' && (() => {
                   const editing = isEditingProductFields;
@@ -8090,6 +8330,8 @@ export default function Page() {
                     {editError}
                   </motion.div>
                 )}
+
+                {renderEditRemoteNotices()}
 
                 {editProductTab === 'dados' && (() => {
                   const costNum = Number(editingProduct.costPrice) || 0;
