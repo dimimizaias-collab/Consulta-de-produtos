@@ -37,9 +37,10 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
     const extra = createdProducts.filter(p => !ids.has(p.id));
     return extra.length ? [...extra, ...baseProducts] : baseProducts;
   }, [baseProducts, createdProducts]);
-  const { scope, company, companies, isAdmin } = useCompanyScope();
-  // O Estoque é separado por loja: segue a loja escolhida em "Visualizar dados de".
-  // Em "Todas" o admin vê só o que ainda está "Sem loja", para atribuir uma loja.
+  const { scope, estoqueCompany: company, companies, isAdmin, setEstoqueCompany } = useCompanyScope();
+  // O Estoque é separado por loja. Admin: segue a loja escolhida em "Visualizar dados de"
+  // (em "Todas" vê só o que ainda está "Sem loja", para atribuir uma loja). Demais usuários:
+  // escolhem a loja aqui mesmo (estoqueCompany), sem filtrar as outras páginas.
   const companyId = company?.id ?? null;
   const legacyMode = !companyId && isAdmin && scope === 'all';
   const blocked = !companyId && !legacyMode;
@@ -207,18 +208,43 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
   const openNewShelf = () => { setEditingShelf(null); setShowAddShelf(true); };
   const openEditShelf = (shelf: Shelf) => { setEditingShelf(shelf); setShowAddShelf(true); };
 
-  // ── Sem loja selecionada (não-admin, ou "Pessoal") ──
+  // ── Sem loja selecionada (admin em "Pessoal", ou usuário que ainda não escolheu a loja) ──
   if (blocked) {
     return (
-      <div className="bg-white dark:bg-[#1E1E18] p-10 border border-[#E0D8BF] dark:border-white/[0.10] flex items-center gap-8">
+      <div className="bg-white dark:bg-[#1E1E18] p-6 sm:p-10 border border-[#E0D8BF] dark:border-white/[0.10] flex flex-col sm:flex-row sm:items-center gap-5 sm:gap-8">
         <div className="w-16 h-16 bg-on-surface/5 text-on-surface/20 flex items-center justify-center shrink-0">
           <Building2 size={32} />
         </div>
-        <div>
+        <div className="min-w-0">
           <h4 className="text-lg font-black text-on-surface leading-tight uppercase tracking-[0.1em]">Escolha uma loja</h4>
-          <p className="text-sm text-on-surface/40 font-medium mt-1 leading-relaxed">
-            O estoque é separado por loja. Selecione a loja em <b className="text-on-surface/60">Visualizar dados de</b>, no topo da página.
-          </p>
+          {isAdmin ? (
+            <p className="text-sm text-on-surface/40 font-medium mt-1 leading-relaxed">
+              O estoque é separado por loja. Selecione a loja em <b className="text-on-surface/60">Visualizar dados de</b>, no topo da página.
+            </p>
+          ) : companies.length === 0 ? (
+            <p className="text-sm text-on-surface/40 font-medium mt-1 leading-relaxed">
+              O estoque é separado por loja, e nenhuma loja está cadastrada ainda (Configurações › Dados).
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-on-surface/40 font-medium mt-1 leading-relaxed">
+                O estoque é separado por loja. De qual loja você quer ver o estoque?
+              </p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                {companies.map(c => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setEstoqueCompany(c.id)}
+                    className="h-9 px-3.5 inline-flex items-center gap-2 border border-[#E0D8BF] dark:border-white/[0.10] bg-[#FBF35E]/40 dark:bg-white/[0.04] text-[12px] font-extrabold text-on-surface hover:border-[#D81E1E] hover:text-[#D81E1E] transition-colors active:scale-[0.97]"
+                  >
+                    <Building2 size={13} className="opacity-60" />
+                    {c.nome_fantasia}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
@@ -226,6 +252,20 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
 
   return (
     <div className="space-y-2.5">
+      {/* Loja do estoque — só para quem não é admin (admin troca em "Visualizar dados de"). */}
+      {!isAdmin && companies.length > 1 && company && (
+        <div className="flex items-center gap-2 text-[11px] font-bold text-on-surface/50">
+          <Building2 size={13} className="opacity-60 shrink-0" />
+          <span className="uppercase tracking-[0.08em] text-[10px] font-black text-on-surface/40">Loja</span>
+          <select
+            value={company.id}
+            onChange={e => setEstoqueCompany(e.target.value)}
+            className="h-[28px] px-2 border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-[12px] font-extrabold text-on-surface outline-none focus:border-[#D81E1E]"
+          >
+            {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia}</option>)}
+          </select>
+        </div>
+      )}
       {/* Barra de ferramentas */}
       <div className="flex flex-wrap items-center gap-1.5">
         <form onSubmit={handleScan} className="relative group">

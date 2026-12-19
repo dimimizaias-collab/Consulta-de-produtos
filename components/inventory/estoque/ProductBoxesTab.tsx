@@ -29,7 +29,8 @@ interface ProductBoxesTabProps {
  * Fica dentro do <form> do Editar Produto — todo botão é type="button".
  */
 export function ProductBoxesTab({ productId, productName }: ProductBoxesTabProps) {
-  const { company } = useCompanyScope();
+  // Mesma loja do Estoque (admin: "Visualizar dados de"; demais: a loja escolhida no Estoque).
+  const { estoqueCompany: company, isAdmin, companies, setEstoqueCompany } = useCompanyScope();
   const companyId = company?.id ?? null;
 
   const [shelves, setShelves] = useState<Shelf[]>([]);
@@ -233,7 +234,25 @@ export function ProductBoxesTab({ productId, productName }: ProductBoxesTabProps
       <div className="flex flex-col items-center justify-center py-14 text-center text-on-surface/50">
         <Building2 size={28} className="mb-2 opacity-50" />
         <p className="text-[13px] font-bold">Selecione uma loja</p>
-        <p className="text-[11.5px] mt-1 max-w-xs">As caixas de estoque são separadas por loja — escolha a loja em “Visualizar dados de”.</p>
+        {isAdmin || companies.length === 0 ? (
+          <p className="text-[11.5px] mt-1 max-w-xs">As caixas de estoque são separadas por loja — escolha a loja em “Visualizar dados de”.</p>
+        ) : (
+          <>
+            <p className="text-[11.5px] mt-1 max-w-xs">As caixas de estoque são separadas por loja. De qual loja?</p>
+            <div className="flex flex-wrap justify-center gap-2 mt-3">
+              {companies.map(c => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setEstoqueCompany(c.id)}
+                  className="h-8 px-3 border border-[#E0D8BF] dark:border-white/[0.10] text-[11.5px] font-extrabold text-on-surface hover:border-[#D81E1E] hover:text-[#D81E1E] transition-colors"
+                >
+                  {c.nome_fantasia}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     );
   }

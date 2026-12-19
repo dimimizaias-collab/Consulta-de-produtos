@@ -28,9 +28,17 @@ interface CompanyScopeContextType {
   /** Só admin vê a lista suspensa; para os demais o escopo é sempre 'all'. */
   isAdmin: boolean;
   setScope: (next: CompanyScopeValue) => void;
+  /**
+   * Loja do Estoque (prateleiras/caixas, aba Caixas de Estoque). Admin: a empresa de
+   * "Visualizar dados de". Demais usuários: a loja que escolheram no próprio Estoque — só vale
+   * lá, não filtra as outras páginas. Com uma única loja cadastrada ela já vem escolhida.
+   */
+  estoqueCompany: ScopeCompany | null;
+  setEstoqueCompany: (companyId: string | null) => void;
 }
 
 const STORAGE_KEY = 'company-scope';
+const ESTOQUE_STORAGE_KEY = 'estoque-company';
 
 const CompanyScopeContext = createContext<CompanyScopeContextType>({
   scope: 'all',
@@ -38,10 +46,13 @@ const CompanyScopeContext = createContext<CompanyScopeContextType>({
   companies: [],
   isAdmin: false,
   setScope: () => {},
+  estoqueCompany: null,
+  setEstoqueCompany: () => {},
 });
 
 export function CompanyScopeProvider({ children }: { children: ReactNode }) {
   const [stored, setStored] = useState<CompanyScopeValue>('all');
+  const [storedEstoque, setStoredEstoque] = useState<string | null>(null);
   const [companies, setCompanies] = useState<ScopeCompany[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
   const [ready, setReady] = useState(false);
@@ -50,6 +61,8 @@ export function CompanyScopeProvider({ children }: { children: ReactNode }) {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) setStored(saved);
+      const savedEstoque = localStorage.getItem(ESTOQUE_STORAGE_KEY);
+      if (savedEstoque) setStoredEstoque(savedEstoque);
     } catch {}
 
     (async () => {
@@ -89,9 +102,23 @@ export function CompanyScopeProvider({ children }: { children: ReactNode }) {
     } catch {}
   }, []);
 
+  const estoqueCompany = useMemo(() => {
+    if (!ready) return null;
+    if (isAdmin) return company;
+    return companies.find(c => c.id === storedEstoque) ?? (companies.length === 1 ? companies[0] : null);
+  }, [ready, isAdmin, company, companies, storedEstoque]);
+
+  const setEstoqueCompany = useCallback((companyId: string | null) => {
+    setStoredEstoque(companyId);
+    try {
+      if (companyId) localStorage.setItem(ESTOQUE_STORAGE_KEY, companyId);
+      else localStorage.removeItem(ESTOQUE_STORAGE_KEY);
+    } catch {}
+  }, []);
+
   const value = useMemo(
-    () => ({ scope, company, companies, isAdmin, setScope }),
-    [scope, company, companies, isAdmin, setScope],
+    () => ({ scope, company, companies, isAdmin, setScope, estoqueCompany, setEstoqueCompany }),
+    [scope, company, companies, isAdmin, setScope, estoqueCompany, setEstoqueCompany],
   );
 
   return <CompanyScopeContext.Provider value={value}>{children}</CompanyScopeContext.Provider>;
