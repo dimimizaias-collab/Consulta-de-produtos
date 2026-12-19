@@ -45,7 +45,10 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
   const blocked = !companyId && !legacyMode;
 
   const [view, setView] = useState<EstoqueView>('planta');
-  const activeView: EstoqueView = legacyMode ? 'mapa' : view;
+  // A busca de produto da barra também funciona em "Sem loja"; o resto fica no Mapa.
+  const activeView: EstoqueView = legacyMode && view !== 'buscar' ? 'mapa' : view;
+  // Vista de onde o usuário veio antes de digitar na busca de produto (volta para ela ao limpar).
+  const viewBeforeSearch = useRef<EstoqueView>('planta');
 
   // Data
   const [shelves, setShelves] = useState<Shelf[]>([]);
@@ -168,6 +171,13 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
     fetchAll();
   };
 
+  // Digitar na busca de produto abre a vista "Buscar produto"; limpar volta para a vista anterior.
+  const changeProductSearch = (value: string) => {
+    if (value.trim() && view !== 'buscar') { viewBeforeSearch.current = view; setView('buscar'); }
+    if (!value.trim() && searchQuery.trim() && view === 'buscar') setView(viewBeforeSearch.current);
+    setSearchQuery(value);
+  };
+
   const buscarResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
     const q = searchQuery.toLowerCase();
@@ -218,24 +228,14 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
     <div className="space-y-2.5">
       {/* Barra de ferramentas */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className={chipCls}>
-          {legacyMode
-            ? <><AlertTriangle size={12} className="text-[#92400E] dark:text-[#FCD34D]" /> <b className="font-black text-on-surface">Sem loja</b></>
-            : <><Building2 size={12} /> <b className="font-black text-on-surface">{company?.nome_fantasia}</b></>}
-        </span>
-        <span className={chipCls}>
-          <b className="font-black text-on-surface">{boxes.length}</b> {boxes.length === 1 ? 'caixa' : 'caixas'} ·
-          <b className="font-black text-on-surface">{shelves.length}</b> {shelves.length === 1 ? 'prateleira' : 'prateleiras'}
-        </span>
-
         <form onSubmit={handleScan} className="relative group">
           <ScanLine size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 group-focus-within:text-primary transition-colors pointer-events-none" />
           <input
             ref={scanRef}
             value={scanInput}
             onChange={e => { setScanInput(e.target.value.toUpperCase()); setScanError(''); }}
-            placeholder="Escaneie a etiqueta ou digite o código da caixa…"
-            className={cn(fieldCls, 'w-80 font-mono', scanError && '!border-[#D81E1E]')}
+            placeholder="Buscar caixa: bipe a etiqueta ou digite o código…"
+            className={cn(fieldCls, 'w-72 font-mono', scanError && '!border-[#D81E1E]')}
           />
           {scanInput && (
             <button type="button" onClick={() => { setScanInput(''); setScanError(''); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface/30 hover:text-on-surface transition-colors">
@@ -243,6 +243,21 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
             </button>
           )}
         </form>
+
+        <div className="relative group">
+          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 group-focus-within:text-primary transition-colors pointer-events-none" />
+          <input
+            value={searchQuery}
+            onChange={e => changeProductSearch(e.target.value)}
+            placeholder="Buscar produto: nome, EAN ou SKU…"
+            className={cn(fieldCls, 'w-72')}
+          />
+          {searchQuery && (
+            <button type="button" onClick={() => changeProductSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface/30 hover:text-on-surface transition-colors">
+              <X size={13} />
+            </button>
+          )}
+        </div>
 
         {!legacyMode && (
           <div className="flex border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18]">
@@ -347,7 +362,7 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2 p-2.5">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-x-3 gap-y-3.5 p-3">
                   {shelfBoxes.map(box => (
                     <BoxCard
                       key={box.id}
@@ -361,7 +376,7 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
                   {!legacyMode && (
                     <button
                       onClick={() => openNewBox(shelf.id)}
-                      className="min-h-[92px] border-[1.5px] border-dashed border-[#CFC4A2] dark:border-white/[0.20] text-on-surface/30 hover:border-[#D4C000] hover:text-on-surface hover:bg-[#FFE500]/[0.05] flex flex-col items-center justify-center gap-1 text-[10.5px] font-extrabold uppercase tracking-[0.05em] transition-colors"
+                      className="mt-[14px] min-h-[100px] border-[1.5px] border-dashed border-[#CFC4A2] dark:border-white/[0.20] text-on-surface/30 hover:border-[#D4C000] hover:text-on-surface hover:bg-[#FFE500]/[0.05] flex flex-col items-center justify-center gap-1 text-[10.5px] font-extrabold uppercase tracking-[0.05em] transition-colors"
                     >
                       <Plus size={18} strokeWidth={2} />
                       Nova caixa
@@ -380,7 +395,7 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
                   {unshelfedBoxes.length} {unshelfedBoxes.length === 1 ? 'caixa' : 'caixas'}
                 </span>
               </div>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2 p-2.5">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-x-3 gap-y-3.5 p-3">
                 {unshelfedBoxes.map(box => (
                   <BoxCard
                     key={box.id}
@@ -400,32 +415,15 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
       {/* ─── BUSCAR PRODUTO ─── */}
       {activeView === 'buscar' && (
         <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="relative group">
-              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 group-focus-within:text-primary transition-colors pointer-events-none" />
-              <input
-                autoFocus
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Buscar produto por nome, EAN ou SKU…"
-                className={cn(fieldCls, 'w-80')}
-              />
-              {searchQuery && (
-                <button onClick={() => setSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface/30 hover:text-on-surface transition-colors">
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-            {searchQuery.trim() && (
-              <span className={chipCls}>
-                <b className="font-black text-on-surface">{buscarResults.length}</b> {buscarResults.length === 1 ? 'produto' : 'produtos'}
-              </span>
-            )}
-          </div>
+          {searchQuery.trim() && (
+            <span className={cn(chipCls, 'self-start')}>
+              <b className="font-black text-on-surface">{buscarResults.length}</b> {buscarResults.length === 1 ? 'produto' : 'produtos'}
+            </span>
+          )}
 
           {!searchQuery.trim() ? (
             <div className="bg-white dark:bg-[#1E1E18] px-6 py-8 border border-[#E0D8BF] dark:border-white/[0.10] text-sm text-on-surface/40 font-medium text-center">
-              Digite para encontrar em quais caixas desta loja um produto está guardado.
+              Digite no campo “Buscar produto”, acima, para encontrar em quais caixas desta loja um produto está guardado.
             </div>
           ) : buscarResults.length === 0 ? (
             <div className="bg-white dark:bg-[#1E1E18] px-6 py-8 border border-[#E0D8BF] dark:border-white/[0.10] text-sm text-on-surface/40 font-medium text-center">
@@ -508,7 +506,11 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
       <AddEditBoxModal
         isOpen={showAddBox}
         onClose={() => setShowAddBox(false)}
-        onSaved={fetchAll}
+        onSaved={(created) => {
+          fetchAll();
+          // Caixa nova já abre para o usuário colocar os produtos.
+          if (created) setDetailBox(created);
+        }}
         editing={editingBox}
         shelves={shelves}
         defaultShelfId={defaultBoxShelfId}
@@ -547,39 +549,54 @@ interface BoxCardProps {
 
 function BoxCard({ box, onClick, onEdit, onDelete, onLabel }: BoxCardProps) {
   const count = box.productCount ?? 0;
+  // Caixa fechada desenhada só com linhas: tampa em trapézio com vinco no meio
+  // (variante A aprovada em public/mockup-estoque-caixa-*.html). Cores = tokens do design system.
+  const edgeCls = 'border-[#B5AA86] dark:border-[rgba(242,240,227,0.28)] group-hover:border-[#D4C000] dark:group-hover:border-[#FFE500]';
   return (
     <div
       onClick={onClick}
-      className="group flex flex-col bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10] cursor-pointer hover:border-[#D4C000] hover:shadow-[inset_0_0_0_1px_#FFE500] transition-[border-color,box-shadow] duration-[130ms]"
+      className="group flex flex-col cursor-pointer transition-transform duration-[160ms] ease-[cubic-bezier(0.23,1,0.32,1)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.985]"
     >
-      <div className="flex items-start gap-2 px-2.5 pt-2.5 pb-2">
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-[17px] font-medium text-on-surface leading-tight truncate">{box.code}</p>
-          <p className="text-[10.5px] font-semibold text-on-surface/45 truncate mt-0.5">{box.description || ' '}</p>
+      {/* Tampa */}
+      <svg viewBox="0 0 100 14" preserveAspectRatio="none" className="block h-[14px] w-[calc(100%-16px)] mx-2 overflow-visible" aria-hidden>
+        <path
+          d="M6 0 H94 L100 14 H0 Z M50 0 V14"
+          vectorEffect="non-scaling-stroke"
+          className="fill-[#FAF7EE] dark:fill-[#252520] stroke-[#B5AA86] dark:stroke-[rgba(242,240,227,0.28)] group-hover:stroke-[#D4C000] dark:group-hover:stroke-[#FFE500] transition-[stroke] duration-[130ms]"
+        />
+      </svg>
+      {/* Frente */}
+      <div className={cn('relative flex-1 flex flex-col bg-white dark:bg-[#1E1E18] border transition-colors duration-[130ms]', edgeCls)}>
+        <span className="absolute left-1/2 top-0 h-[9px] border-l border-[#CFC4A2] dark:border-white/[0.16]" aria-hidden />
+        <div className="flex items-end gap-2 px-2.5 pt-3.5 pb-2">
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-[19px] font-medium text-on-surface leading-none truncate">{box.code}</p>
+            <p className="text-[10.5px] font-semibold text-on-surface/45 truncate mt-1">{box.description || '\u00A0'}</p>
+          </div>
+          {box.scanCode && (
+            <span className="shrink-0 flex items-center gap-1 h-[18px] px-1.5 border border-[#E0D8BF] dark:border-white/[0.10] font-mono text-[9.5px] text-on-surface/50" title="Número do código de barras da etiqueta">
+              <Barcode size={11} className="opacity-70" />{box.scanCode}
+            </span>
+          )}
         </div>
-        {box.scanCode && (
-          <span className="shrink-0 flex items-center gap-1 h-5 px-1.5 border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] font-mono text-[10px] text-on-surface/50" title="Número do código de barras da etiqueta">
-            <Barcode size={11} className="opacity-70" />{box.scanCode}
+        <div className="mt-auto mx-2 h-[30px] flex items-center gap-1 border-t border-dashed border-[#CFC4A2] dark:border-white/[0.16]">
+          <span className={cn(
+            'text-[9px] font-black uppercase tracking-[0.05em] px-[5px] leading-4 border border-current whitespace-nowrap',
+            count > 0 ? 'text-[#0A7A55] dark:text-[#34D399]' : 'text-on-surface/30',
+          )}>
+            {count === 0 ? 'Vazia' : `${count} ${count === 1 ? 'produto' : 'produtos'}`}
           </span>
-        )}
-      </div>
-      <div className="mt-auto h-8 flex items-center gap-1 pl-2.5 pr-1.5 border-t border-[#E0D8BF] dark:border-white/[0.10] bg-black/[0.035] dark:bg-white/[0.03]">
-        <span className={cn(
-          'text-[9px] font-black uppercase tracking-[0.05em] px-[5px] leading-4 border border-current whitespace-nowrap',
-          count > 0 ? 'text-[#0A7A55] dark:text-[#34D399]' : 'text-on-surface/30',
-        )}>
-          {count} {count === 1 ? 'produto' : 'produtos'}
-        </span>
-        <div className="ml-auto flex gap-[3px] opacity-0 group-hover:opacity-100 transition-opacity duration-[130ms]" onClick={e => e.stopPropagation()}>
-          <button onClick={onLabel} className={cn(smallBtnCls, 'hover:!bg-[#FFE500] hover:!border-[#D4C000] hover:!text-[#1A1A0E]')} title="Imprimir etiqueta">
-            <Printer size={11} strokeWidth={2.2} />
-          </button>
-          <button onClick={onEdit} className={smallBtnCls} title="Editar">
-            <Edit2 size={11} strokeWidth={2.2} />
-          </button>
-          <button onClick={onDelete} className={smallDelCls} title="Excluir">
-            <Trash2 size={11} strokeWidth={2.2} />
-          </button>
+          <div className="ml-auto flex gap-[3px] opacity-0 group-hover:opacity-100 transition-opacity duration-[130ms]" onClick={e => e.stopPropagation()}>
+            <button onClick={onLabel} className={cn(smallBtnCls, 'hover:!bg-[#FFE500] hover:!border-[#D4C000] hover:!text-[#1A1A0E]')} title="Imprimir etiqueta">
+              <Printer size={11} strokeWidth={2.2} />
+            </button>
+            <button onClick={onEdit} className={smallBtnCls} title="Editar">
+              <Edit2 size={11} strokeWidth={2.2} />
+            </button>
+            <button onClick={onDelete} className={smallDelCls} title="Excluir">
+              <Trash2 size={11} strokeWidth={2.2} />
+            </button>
+          </div>
         </div>
       </div>
     </div>

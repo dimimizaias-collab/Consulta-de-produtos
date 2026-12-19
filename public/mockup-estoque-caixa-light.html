@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="light">
+<head>
+<meta charset="utf-8">
+<title>Mockup — Caixas do Mapa (claro)</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700;800;900&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --page: #FDFAF0; --text: #1A1A0E; --muted: rgba(26,26,10,0.45); --faint: rgba(26,26,10,0.28);
+    --section: #F1EAD3; --section-border: #E0D8BF; --head: #FFEC4D; --head-border: #8F7E10;
+    /* papelão */
+    --kraft-front: #FFFFFF; --kraft-top: #FAF7EE; --kraft-edge: #B5AA86;
+    --kraft-seam: #CFC4A2; --hover-edge: #D4C000;
+    --label-bg: #FFFFFF; --label-border: #E0D8BF; --label-text: #1A1A0E;
+    --btn-bg: #FFFFFF; --btn-border: #E0D8BF; --btn-text: rgba(26,26,10,0.55);
+    --ok: #0A7A55; --empty-border: #CFC4A2;
+  }
+  html.dark {
+    --page: #1E1E18; --text: #F2F0E3; --muted: rgba(242,240,227,0.45); --faint: rgba(242,240,227,0.25);
+    --section: #181814; --section-border: rgba(255,255,255,0.10); --head: #FFEC4D; --head-border: #8F7E10;
+    --kraft-front: #1E1E18; --kraft-top: #252520; --kraft-edge: rgba(242,240,227,0.28);
+    --kraft-seam: rgba(242,240,227,0.16); --hover-edge: #FFE500;
+    --label-bg: #252520; --label-border: rgba(255,255,255,0.10); --label-text: #F2F0E3;
+    --btn-bg: #1E1E18; --btn-border: rgba(255,255,255,0.10); --btn-text: rgba(242,240,227,0.55);
+    --ok: #34D399; --empty-border: rgba(255,255,255,0.20);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--page); color: var(--text); padding: 28px; }
+  h1 { font-size: 15px; font-weight: 900; margin-bottom: 4px; }
+  .sub { font-size: 12px; color: var(--muted); margin-bottom: 18px; font-weight: 600; }
+  .variant { font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 22px 0 8px; }
+
+  .shelf { background: var(--section); border: 1px solid var(--section-border); }
+  .shelf-head { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--head); border-bottom: 1.5px solid var(--head-border); }
+  .shelf-head b { font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: .08em; color: #1A1A0E; }
+  .shelf-head span { font-size: 10px; font-weight: 800; color: rgba(26,26,10,0.55); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px 12px; padding: 16px 12px 14px; }
+
+  /* ── Caixa: só formato e linhas, cores do design system ── */
+  .box, .boxB { position: relative; cursor: pointer; transition: transform 160ms cubic-bezier(0.23,1,0.32,1); }
+  .box:hover, .box.hover, .boxB:hover, .boxB.hover { transform: translateY(-2px); }
+  .box:active, .boxB:active { transform: translateY(0) scale(0.985); }
+  .box:hover .front, .box.hover .front, .box:hover .lid, .box.hover .lid,
+  .boxB:hover .bodyB, .boxB.hover .bodyB, .boxB:hover .flap, .boxB.hover .flap { border-color: var(--hover-edge); }
+
+  /* A — fechada: tampa em trapézio (linhas) + vinco central */
+  .lid { position: relative; height: 14px; margin: 0 8px; }
+  .lid svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .lid svg path { fill: var(--kraft-top); stroke: var(--kraft-edge); stroke-width: 1; vector-effect: non-scaling-stroke; transition: stroke 130ms; }
+  .box:hover .lid svg path, .box.hover .lid svg path { stroke: var(--hover-edge); }
+  .front { position: relative; height: 100px; padding: 8px 10px; background: var(--kraft-front); border: 1px solid var(--kraft-edge); display: flex; flex-direction: column; transition: border-color 130ms; }
+  .front::before { content: ''; position: absolute; left: 50%; top: 0; height: 9px; border-left: 1px solid var(--kraft-seam); }
+  .front::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 30px; border-top: 1px dashed var(--kraft-seam); }
+
+  .label { position: relative; margin-top: 8px; display: flex; align-items: flex-end; gap: 6px; color: var(--label-text); }
+  .label .code { font-family: 'DM Mono', monospace; font-size: 20px; font-weight: 500; line-height: 1; }
+  .label .meta { flex: 1; min-width: 0; }
+  .label .desc { font-size: 10px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .scan { font-family: 'DM Mono', monospace; font-size: 9.5px; color: var(--muted); display: flex; align-items: center; gap: 3px; border: 1px solid var(--label-border); padding: 0 4px; line-height: 16px; }
+  .foot { margin-top: auto; display: flex; align-items: center; gap: 4px; height: 22px; }
+  .count { font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .05em; padding: 0 5px; line-height: 16px; border: 1px solid currentColor; color: var(--ok); }
+  .count.zero { color: var(--faint); }
+  .actions { margin-left: auto; display: flex; gap: 3px; opacity: 0; transition: opacity 130ms; }
+  .box:hover .actions, .box.hover .actions, .boxB:hover .actions, .boxB.hover .actions { opacity: 1; }
+  .act { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; background: var(--btn-bg); border: 1px solid var(--btn-border); color: var(--btn-text); font-size: 11px; }
+
+  .new { min-height: 114px; margin-top: 14px; border: 1.5px dashed var(--empty-border); color: var(--faint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+  .new .plus { font-size: 20px; font-weight: 400; }
+
+  /* B — aberta: abas inclinadas para fora (linhas) */
+  .boxB { padding-top: 14px; }
+  .flap { position: absolute; top: 0; height: 14px; width: 47%; background: var(--kraft-top); border: 1px solid var(--kraft-edge); border-bottom: 0; transition: border-color 130ms; }
+  .flap.l { left: 1%; transform: skewX(20deg); }
+  .flap.r { right: 1%; transform: skewX(-20deg); }
+  .bodyB { position: relative; height: 100px; padding: 8px 10px; background: var(--kraft-front); border: 1px solid var(--kraft-edge); display: flex; flex-direction: column; transition: border-color 130ms; }
+  .bodyB::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 30px; border-top: 1px dashed var(--kraft-seam); }
+</style>
+</head>
+<body>
+  <h1>Estoque · Mapa — caixas com formato de caixa (só linhas)</h1>
+  <p class="sub">Mockup claro. Passe o mouse para ver o “levantar” e os botões (etiqueta, editar, excluir). A 2ª caixa já aparece em hover.</p>
+
+  <p class="variant">Variante A — caixa fechada (tampa com vinco)</p>
+  <section class="shelf">
+    <div class="shelf-head"><b>Prateleira A</b><span>4 caixas</span><span style="font-weight:600;opacity:.8">· Utilidades</span></div>
+    <div class="grid">
+      <div class="box">
+        <div class="lid"><svg viewBox="0 0 100 14" preserveAspectRatio="none"><path d="M6 0 H94 L100 14 H0 Z M50 0 V14"/></svg></div>
+        <div class="front">
+          <div class="label"><div class="meta"><div class="code">01</div><div class="desc">Copos e canecas</div></div><span class="scan">▮▯▮ 20000014</span></div>
+          <div class="foot"><span class="count">12 produtos</span><div class="actions"><span class="act">🖨</span><span class="act">✎</span><span class="act del">🗑</span></div></div>
+        </div>
+      </div>
+      <div class="box hover">
+        <div class="lid"><svg viewBox="0 0 100 14" preserveAspectRatio="none"><path d="M6 0 H94 L100 14 H0 Z M50 0 V14"/></svg></div>
+        <div class="front">
+          <div class="label"><div class="meta"><div class="code">02</div><div class="desc">Panos de prato</div></div><span class="scan">▮▯▮ 20000021</span></div>
+          <div class="foot"><span class="count">5 produtos</span><div class="actions"><span class="act">🖨</span><span class="act">✎</span><span class="act del">🗑</span></div></div>
+        </div>
+      </div>
+      <div class="box empty-box">
+        <div class="lid"><svg viewBox="0 0 100 14" preserveAspectRatio="none"><path d="M6 0 H94 L100 14 H0 Z M50 0 V14"/></svg></div>
+        <div class="front">
+          <div class="label"><div class="meta"><div class="code">03</div><div class="desc">&nbsp;</div></div><span class="scan">▮▯▮ 20000038</span></div>
+          <div class="foot"><span class="count zero">Vazia</span><div class="actions"><span class="act">🖨</span><span class="act">✎</span><span class="act del">🗑</span></div></div>
+        </div>
+      </div>
+      <div class="box">
+        <div class="lid"><svg viewBox="0 0 100 14" preserveAspectRatio="none"><path d="M6 0 H94 L100 14 H0 Z M50 0 V14"/></svg></div>
+        <div class="front">
+          <div class="label"><div class="meta"><div class="code">CX-PAPEL</div><div class="desc">Papelaria pequena</div></div><span class="scan">▮▯▮ 20000045</span></div>
+          <div class="foot"><span class="count">31 produtos</span><div class="actions"><span class="act">🖨</span><span class="act">✎</span><span class="act del">🗑</span></div></div>
+        </div>
+      </div>
+      <div class="new"><span class="plus">+</span>Nova caixa</div>
+    </div>
+  </section>
+
+  <p class="variant">Variante B — caixa aberta (abas para fora)</p>
+  <section class="shelf">
+    <div class="shelf-head"><b>Prateleira B</b><span>3 caixas</span></div>
+    <div class="grid">
+      <div class="boxB">
+        <div class="flap l"></div><div class="flap r"></div>
+        <div class="bodyB">
+          <div class="label"><div class="meta"><div class="code">04</div><div class="desc">Talheres</div></div><span class="scan">▮▯▮ 20000052</span></div>
+          <div class="foot" style="margin-top:auto"><span class="count">8 produtos</span><div class="actions"><span class="act">🖨</span><span class="act">✎</span><span class="act del">🗑</span></div></div>
+        </div>
+      </div>
+      <div class="boxB hover box">
+        <div class="flap l"></div><div class="flap r"></div>
+        <div class="bodyB">
+          <div class="label"><div class="meta"><div class="code">05</div><div class="desc">Vasilhas plásticas</div></div><span class="scan">▮▯▮ 20000069</span></div>
+          <div class="foot" style="margin-top:auto"><span class="count">17 produtos</span><div class="actions"><span class="act">🖨</span><span class="act">✎</span><span class="act del">🗑</span></div></div>
+        </div>
+      </div>
+      <div class="boxB">
+        <div class="flap l"></div><div class="flap r"></div>
+        <div class="bodyB">
+          <div class="label"><div class="meta"><div class="code">06</div><div class="desc">&nbsp;</div></div><span class="scan">▮▯▮ 20000076</span></div>
+          <div class="foot" style="margin-top:auto"><span class="count zero">Vazia</span><div class="actions"><span class="act">🖨</span><span class="act">✎</span><span class="act del">🗑</span></div></div>
+        </div>
+      </div>
+      <div class="new"><span class="plus">+</span>Nova caixa</div>
+    </div>
+  </section>
+</body>
+</html>

@@ -50,7 +50,8 @@ export async function fetchCompanyCodes(companyId: string | null): Promise<{ id:
 interface AddEditBoxModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  /** Recebe a caixa recém-criada (só na criação) para quem chamou poder abri-la. */
+  onSaved: (created?: StorageBox) => void;
   editing?: StorageBox | null;
   /** Prateleiras da loja em exibição. */
   shelves: Shelf[];
@@ -125,17 +126,22 @@ export function AddEditBoxModal({ isOpen, onClose, onSaved, editing, shelves, de
         shelf_id: moving ? null : (shelfId || null),
         description: description.trim() || null,
       };
-      const { error: dbError } = editing
+      const { data: saved, error: dbError } = editing
         ? await supabase.from('storage_boxes').update({
             ...payload,
             ...(moving ? { company_id: assignCompany } : {}),
             updated_at: new Date().toISOString(),
-          }).eq('id', editing.id)
-        : await supabase.from('storage_boxes').insert([{ ...payload, company_id: companyId }]);
+          }).eq('id', editing.id).select().maybeSingle()
+        : await supabase.from('storage_boxes').insert([{ ...payload, company_id: companyId }]).select().single();
       if (dbError?.code === '23505') { setError('Este código já existe nesta loja.'); return; }
       if (dbError) { setError('Não foi possível salvar.'); return; }
-      onSaved();
+      const created: StorageBox | undefined = !editing && saved ? {
+        id: saved.id, code: saved.code, shelfId: saved.shelf_id, companyId: saved.company_id ?? null,
+        scanCode: saved.scan_code ?? null, description: saved.description, productCount: 0,
+        shelfName: shelves.find(s => s.id === saved.shelf_id)?.name,
+      } : undefined;
       onClose();
+      onSaved(created);
     } finally {
       setSaving(false);
     }
