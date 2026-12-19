@@ -33,6 +33,7 @@ import { FilaImpressaoModal, type PrintQueueSubmission, type PrintQueueItem } fr
 import { EanProblemButton, type EanProblem } from '@/components/shared/EanProblemButton';
 import { EanCodesEditor, type EanCodeEntry } from '@/components/shared/EanCodesEditor';
 import { MotherProductsTab } from '@/components/inventory/MotherProductsTab';
+import { ProductBoxesTab } from '@/components/inventory/estoque/ProductBoxesTab';
 import { MotherProductModal, saveMotherPackage, type MotherPackageDraft } from '@/components/inventory/MotherProductModal';
 import { AddManufacturerModal } from '@/components/manufacturers/AddManufacturerModal';
 import { maskCnpj } from '@/lib/masks';
@@ -1284,7 +1285,7 @@ export default function Page() {
   // Aba "Editar Produto": Dados x Histórico em Notas. EANs-alvo do histórico são "congelados" ao
   // abrir o modal (não acompanham edições ao vivo do campo EAN) para não confundir o que já foi
   // gravado nas notas com o que o usuário está digitando agora.
-  const [editProductTab, setEditProductTab] = useState<'dados' | 'mae' | 'historico'>('dados');
+  const [editProductTab, setEditProductTab] = useState<'dados' | 'mae' | 'estoque' | 'historico'>('dados');
   const [newProductTab, setNewProductTab] = useState<'dados' | 'mae'>('dados');
   const [editProductHistoryEans, setEditProductHistoryEans] = useState<string[]>([]);
 
@@ -7021,7 +7022,7 @@ export default function Page() {
     );
   };
 
-  const openEditModal = (product: any, tab: 'dados' | 'mae' | 'historico' = 'dados') => {
+  const openEditModal = (product: any, tab: 'dados' | 'mae' | 'estoque' | 'historico' = 'dados') => {
     setEditingProduct({
       ...product,
       originalCount: product.count || 0,
@@ -7739,6 +7740,18 @@ export default function Page() {
               </button>
               <button
                 type="button"
+                onClick={() => setEditProductTab('estoque')}
+                className={cn(
+                  'shrink-0 px-4 py-2 rounded-full text-[11px] font-extrabold uppercase tracking-wide transition-colors whitespace-nowrap',
+                  editProductTab === 'estoque'
+                    ? 'bg-[#1A1A0E] text-[#FFE500] dark:bg-[#FFE500] dark:text-[#1A1A0E]'
+                    : 'bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.09] dark:border-white/[0.08] text-secondary/70'
+                )}
+              >
+                Caixas de Estoque
+              </button>
+              <button
+                type="button"
                 onClick={() => setEditProductTab('historico')}
                 className={cn(
                   'shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-full text-[11px] font-extrabold uppercase tracking-wide transition-colors whitespace-nowrap',
@@ -8220,6 +8233,12 @@ export default function Page() {
                   </div>
                 )}
 
+                {editProductTab === 'estoque' && (
+                  <div className="px-4 pt-4 pb-8">
+                    <ProductBoxesTab productId={editingProduct.id || null} productName={editingProduct.name || 'Produto sem nome'} />
+                  </div>
+                )}
+
                 {editProductTab === 'historico' && (
                   <div className="px-4 pt-4 pb-8 space-y-3">
                     {editProductEanHistory.length === 0 ? (
@@ -8486,6 +8505,7 @@ export default function Page() {
                   {([
                     { key: 'dados', label: 'Dados' },
                     { key: 'mae', label: 'Produto Mãe' },
+                    { key: 'estoque', label: 'Caixas de Estoque' },
                     { key: 'historico', label: 'Histórico em Notas', count: editProductEanHistory.length },
                   ] as const).map((t, i) => (
                     <button key={t.key} type="button" onClick={() => setEditProductTab(t.key)} className={PM_TAB(editProductTab === t.key, i === 0)}>
@@ -8712,6 +8732,10 @@ export default function Page() {
                 })()}
                 {editProductTab === 'mae' && (
                   <MotherProductsTab childProductId={editingProduct.id || null} childProductName={editingProduct.name || 'Produto sem nome'} />
+                )}
+
+                {editProductTab === 'estoque' && (
+                  <ProductBoxesTab productId={editingProduct.id || null} productName={editingProduct.name || 'Produto sem nome'} />
                 )}
 
                 {editProductTab === 'historico' && (

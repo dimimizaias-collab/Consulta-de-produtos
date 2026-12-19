@@ -31,7 +31,7 @@ export function normalizeBoxCode(code: string): string {
 }
 
 /** Próximo código numérico da sequência 01, 02, 03… (maior número + 1, mínimo 2 dígitos). */
-function nextSequentialCode(codes: string[]): string {
+export function nextSequentialCode(codes: string[]): string {
   let max = 0;
   for (const c of codes) {
     const t = c.trim();
@@ -40,7 +40,7 @@ function nextSequentialCode(codes: string[]): string {
   return String(max + 1).padStart(2, '0');
 }
 
-async function fetchCompanyCodes(companyId: string | null): Promise<{ id: string; code: string }[] | null> {
+export async function fetchCompanyCodes(companyId: string | null): Promise<{ id: string; code: string }[] | null> {
   const q = supabase.from('storage_boxes').select('id, code');
   const { data, error } = await (companyId ? q.eq('company_id', companyId) : q.is('company_id', null));
   if (error) return null;
