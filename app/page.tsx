@@ -1583,9 +1583,12 @@ export default function Page() {
     setMotherChildProductIds(new Set((data || []).map((r: any) => r.child_product_id).filter(Boolean)));
   };
 
-  const fetchProducts = async () => {
+  // silent: recarrega em segundo plano, sem acionar o estado de carregamento da lista
+  // (usado depois de gravar algo no cadastro, para a tela refletir o banco sem refresh).
+  const fetchProducts = async (opts?: { silent?: boolean }) => {
+    const silent = !!opts?.silent;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       // Supabase limita 1000 linhas por request — busca em páginas até trazer tudo
       const PAGE = 1000;
       let allData: any[] = [];
@@ -1669,13 +1672,68 @@ export default function Page() {
     } catch (err) {
       console.log('Erro ao buscar produtos:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
+  // Realtime do cadastro: quando outro computador altera um produto (ex.: preço enviado pela nota),
+  // a lista local recebe a mudança sem refresh. Mantém os EANs extras/de embalagem já carregados,
+  // que vivem em outras tabelas. Requer `products` na publicação supabase_realtime
+  // (supabase/add_products_realtime.sql).
+  useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder')) return;
+    let subscribedOnce = false;
+    const channel = supabase
+      .channel('products-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, (payload: any) => {
+        if (payload.eventType === 'DELETE') {
+          const id = payload.old?.id;
+          if (id) setProducts(prev => prev.filter((p: any) => p.id !== id));
+          return;
+        }
+        const row = payload.new;
+        if (!row?.id) return;
+        setProducts(prev => {
+          const existing: any = prev.find((p: any) => p.id === row.id);
+          const extraEans = existing?.extraEans || [];
+          const motherEans = existing?.motherEans || [];
+          const mapped = {
+            ...(existing || {}),
+            ...row,
+            ean: row.ean || '',
+            extraEans,
+            motherEans,
+            allEans: [row.ean, ...extraEans.map((e: any) => e.ean), ...motherEans.map((e: any) => e.ean)]
+              .filter((e: any): e is string => !!e && String(e).trim() !== ''),
+            category: row.category || 'Geral',
+            subcategory: row.subcategory || 'Geral',
+            brand: row.brand || 'Geral',
+            isFeatured: row.is_featured,
+            isSide: row.is_side,
+            isLow: row.is_low,
+            internalCode: row.internal_code,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          };
+          return existing
+            ? prev.map((p: any) => (p.id === row.id ? mapped : p))
+            : [mapped, ...prev];
+        });
+      })
+      .subscribe(status => {
+        // Ao reconectar (ex.: computador voltou da suspensão), recarrega para pegar o que passou offline.
+        if (status === 'SUBSCRIBED') {
+          if (subscribedOnce) void fetchProducts({ silent: true });
+          subscribedOnce = true;
+        }
+      });
+    return () => { supabase.removeChannel(channel); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     // Check if Supabase is configured
-    const isPlaceholder = 
+    const isPlaceholder =
       process.env.NEXT_PUBLIC_SUPABASE_URL?.includes('placeholder') || 
       !process.env.NEXT_PUBLIC_SUPABASE_URL ||
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY === 'placeholder' ||
@@ -5223,6 +5281,9 @@ export default function Page() {
     }
     setProducts(prev => prev.map(p => (p.id === item.product_id ? { ...p, price, price_received_date: today } : p)));
     setNotification({ type: 'success', message: `Preço de venda atualizado no cadastro: R$ ${price.toFixed(2).replace('.', ',')}` });
+    // Recarrega o cadastro em segundo plano para todas as telas (lista, busca, nota) refletirem o
+    // banco — inclusive campos que o banco ajusta sozinho (updated_at, triggers) — sem refresh manual.
+    void fetchProducts({ silent: true });
   };
 
   // Desfaz a conversão de medida deste item: volta à unidade, quantidade e preço por unidade da
