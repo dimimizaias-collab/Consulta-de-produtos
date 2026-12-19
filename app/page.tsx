@@ -93,6 +93,12 @@ const EDIT_REMOTE_FIELDS: { key: string; label: string; kind?: 'money' | 'num' |
   { key: 'price', label: 'Preço de venda', kind: 'money', stock: true },
   { key: 'count', label: 'Estoque', kind: 'num', stock: true },
 ];
+// Estoque & Preço da loja selecionada na janela (product_company_stock).
+const EDIT_REMOTE_STOCK_FIELDS: { key: string; label: string; kind?: 'money' | 'num' }[] = [
+  { key: 'price', label: 'Preço de venda', kind: 'money' },
+  { key: 'count', label: 'Estoque', kind: 'num' },
+  { key: 'costPrice', label: 'Preço de custo', kind: 'money' },
+];
 // Linha de products (crua ou já mapeada pela lista) → valores no formato do formulário.
 const editFormValuesFromRow = (row: any): Record<string, any> => ({
   name: row.name ?? '',
@@ -1309,6 +1315,10 @@ export default function Page() {
   const { company: scopeCompany } = useCompanyScope();
   const scopeStockCompanyId = scopeCompany && primaryCompanyId && scopeCompany.id !== primaryCompanyId ? scopeCompany.id : null;
   const [scopeStockMap, setScopeStockMap] = useState<Map<string, { count: number; price: number }> | null>(null);
+  // Preço de venda por loja já consultado, chave `${companyId}:${productId}` (Cadastro Rápido).
+  const [companyPriceCache, setCompanyPriceCache] = useState<Record<string, number>>({});
+  // Linha de product_company_stock que chegou pelo Realtime para o produto aberto no cadastro.
+  const [remoteStockRow, setRemoteStockRow] = useState<any>(null);
 
   useEffect(() => {
     if (!scopeStockCompanyId) { setScopeStockMap(null); return; }
@@ -1811,6 +1821,57 @@ export default function Page() {
     return () => { supabase.removeChannel(channel); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Realtime do Estoque & Preço por loja (product_company_stock): com uma loja que não é a padrão
+  // selecionada no cabeçalho, a lista mostra o preço/estoque dessa loja — então é aqui que o preço
+  // enviado de outro computador precisa chegar. Também alimenta a janela de cadastro aberta e o
+  // preço por loja do Cadastro Rápido. Requer a tabela na publicação (add_products_realtime.sql).
+  useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder')) return;
+    let subscribedOnce = false;
+    const channel = supabase
+      .channel(`product-company-stock-sync-${scopeStockCompanyId || 'padrao'}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'product_company_stock' }, (payload: any) => {
+        if (payload.eventType === 'DELETE') return;
+        const row = payload.new;
+        if (!row?.product_id || !row?.company_id) return;
+        const price = Number(row.price) || 0;
+        const count = Number(row.count) || 0;
+        setCompanyPriceCache(prev => ({ ...prev, [`${row.company_id}:${row.product_id}`]: price }));
+        if (scopeStockCompanyId && row.company_id === scopeStockCompanyId) {
+          setScopeStockMap(prev => {
+            if (!prev) return prev;
+            const next = new Map(prev);
+            next.set(row.product_id, { count, price });
+            return next;
+          });
+        }
+        if (editingProductIdRef.current === row.product_id) setRemoteStockRow({ ...row, _receivedAt: Date.now() });
+      })
+      .subscribe(status => {
+        // Ao reconectar, a lista da loja é recarregada pelo efeito do scopeStockMap ao trocar de aba;
+        // aqui só força uma releitura se já tinha conectado antes (voltou de suspensão/queda).
+        if (status === 'SUBSCRIBED') {
+          if (subscribedOnce && scopeStockCompanyId) {
+            (async () => {
+              const PAGE = 1000;
+              const map = new Map<string, { count: number; price: number }>();
+              for (let from = 0; ; from += PAGE) {
+                const { data, error } = await supabase.from('product_company_stock')
+                  .select('product_id, count, price').eq('company_id', scopeStockCompanyId)
+                  .order('product_id').range(from, from + PAGE - 1);
+                if (error || !data) return;
+                data.forEach((r: any) => map.set(r.product_id, { count: r.count || 0, price: parseFloat(r.price) || 0 }));
+                if (data.length < PAGE) break;
+              }
+              setScopeStockMap(map);
+            })();
+          }
+          subscribedOnce = true;
+        }
+      });
+    return () => { supabase.removeChannel(channel); };
+  }, [scopeStockCompanyId]);
 
   useEffect(() => {
     // Check if Supabase is configured
@@ -5367,57 +5428,110 @@ export default function Page() {
     setViewingNoteMeasureConverted(prev => { const u = [...prev]; u[idx] = mult !== 1; return u; });
   };
 
-  // Grava o preço de venda da nota direto no cadastro do produto (sem aprovar a nota inteira).
-  // Só na visão da empresa dona — a loja extra tem preço próprio em product_company_stock.
+  // Loja cujo preço o Cadastro Rápido está mostrando: a loja extra escolhida no seletor de preço
+  // da nota, senão a loja da nota (a mesma que a aprovação usa), senão a empresa padrão.
+  const getQuickEditPriceCompanyId = (): string =>
+    viewingPriceCompanyId || viewingReviewNote?.companyId || primaryCompanyId || '';
+
+  const resolvePrimaryCompanyId = async (): Promise<string> => {
+    if (primaryCompanyId) return primaryCompanyId;
+    const { data } = await supabase.from('companies').select('id').order('created_at', { ascending: true }).limit(1);
+    return data?.[0]?.id || '';
+  };
+
+  // Preço cadastrado do produto na loja do Cadastro Rápido (para o botão comparar com o da nota).
+  // Empresa padrão: products.price (já em memória). Outras lojas: product_company_stock.
+  useEffect(() => {
+    if (quickEditIdx === null || !viewingReviewNote) return;
+    if (companies.length === 0) fetchCompanies(); // sem a lista não dá pra saber qual é a padrão
+    const productId = viewingReviewNote.items[quickEditIdx]?.product_id;
+    const companyId = getQuickEditPriceCompanyId();
+    if (!productId || !companyId || companyId === primaryCompanyId) return;
+    const key = `${companyId}:${productId}`;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase.from('product_company_stock')
+        .select('price').eq('product_id', productId).eq('company_id', companyId).maybeSingle();
+      if (!cancelled) setCompanyPriceCache(prev => ({ ...prev, [key]: data ? Number(data.price) || 0 : 0 }));
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickEditIdx, viewingReviewNote?.id, viewingPriceCompanyId, primaryCompanyId]);
+
+  const getQuickEditRegisteredPrice = (item: any): number | null => {
+    if (!item?.product_id) return null;
+    const companyId = getQuickEditPriceCompanyId();
+    if (!companyId || companyId === primaryCompanyId) {
+      const linked = products.find((p: any) => p.id === item.product_id);
+      return linked ? Number(linked.price) || 0 : null;
+    }
+    const cached = companyPriceCache[`${companyId}:${item.product_id}`];
+    return cached === undefined ? null : cached;
+  };
+
+  // Grava o preço de venda da nota direto no cadastro do produto (sem aprovar a nota inteira),
+  // na mesma loja que a aprovação usaria: Estoque & Preço da loja (product_company_stock) e,
+  // quando ela é a empresa padrão, também products.price (que espelha a padrão).
   const handleQuickEditUpdateRegisteredPrice = async (idx: number) => {
     if (!viewingReviewNote) return;
     const item = viewingReviewNote.items[idx];
     if (!item?.product_id) return;
-    const price = Number(viewingNoteSellPrices[idx] ?? item.product_price) || 0;
+    const price = viewingPriceCompanyId
+      ? Number(getExtraSellPrice(viewingPriceCompanyId, idx, item)) || 0
+      : Number(viewingNoteSellPrices[idx] ?? item.product_price) || 0;
     if (!(price > 0)) return;
+    const primaryId = await resolvePrimaryCompanyId();
+    const companyId = viewingPriceCompanyId || viewingReviewNote.companyId || primaryId;
+    if (!companyId) {
+      setNotification({ type: 'error', message: 'Defina a Empresa da nota antes de enviar o preço ao cadastro.' });
+      return;
+    }
     const today = new Date().toISOString().slice(0, 10);
-    // .select() devolve a linha como ficou no banco: sem ela, um UPDATE barrado por permissão
-    // (RLS) "dá certo" sem gravar nada, e o preço novo só existiria na tela deste computador.
-    const { data: saved, error } = await supabase.from('products')
-      .update({ price, price_received_date: today })
-      .eq('id', item.product_id)
-      .select('id, price');
-    if (error) {
-      setNotification({ type: 'error', message: error.message || 'Erro ao atualizar o preço no cadastro.' });
+    const nowIso = new Date().toISOString();
+    const fmt = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`;
+
+    // Upsert só com preço: se a loja ainda não tem linha, o estoque nasce 0 (igual a "sem linha").
+    // .select() confirma o que ficou no banco — sem ele, um bloqueio de permissão passaria calado.
+    const { data: savedStock, error: stockError } = await supabase.from('product_company_stock')
+      .upsert({ product_id: item.product_id, company_id: companyId, price, price_received_date: today, updated_at: nowIso },
+        { onConflict: 'product_id,company_id' })
+      .select('price');
+    if (stockError || !savedStock || savedStock.length === 0) {
+      console.error('[preço→cadastro] product_company_stock', stockError, { productId: item.product_id, companyId });
+      setNotification({ type: 'error', message: stockError?.message || 'O banco não gravou o preço da loja (nenhuma linha atualizada).' });
       return;
     }
-    if (!saved || saved.length === 0) {
-      console.error('[preço→cadastro] UPDATE em products não afetou nenhuma linha', { productId: item.product_id, price });
-      setNotification({ type: 'error', message: 'O banco não gravou o preço: nenhum produto foi atualizado (provável bloqueio de permissão na tabela products).' });
-      return;
-    }
-    const savedPrice = Number(saved[0].price) || 0;
+    const savedPrice = Number(savedStock[0].price) || 0;
     if (Math.abs(savedPrice - price) >= 0.005) {
-      console.error('[preço→cadastro] banco gravou outro preço', { productId: item.product_id, sent: price, saved: savedPrice });
-      setProducts(prev => prev.map(p => (p.id === item.product_id ? { ...p, price: savedPrice } : p)));
-      setNotification({ type: 'error', message: `O banco ficou com R$ ${savedPrice.toFixed(2).replace('.', ',')} em vez de R$ ${price.toFixed(2).replace('.', ',')} — alguma regra do banco está alterando o preço.` });
+      setNotification({ type: 'error', message: `O banco ficou com ${fmt(savedPrice)} em vez de ${fmt(price)} — alguma regra do banco está alterando o preço.` });
       return;
     }
-    // products.price espelha a empresa padrão; o Estoque & Preço dela (product_company_stock)
-    // precisa do mesmo valor, senão a janela de cadastro/telas por loja continuam com o antigo.
-    // Só atualiza a linha que já existe (não cria, para não zerar o estoque dessa loja).
-    let primaryId = primaryCompanyId;
-    if (!primaryId) {
-      const { data: firstCompany } = await supabase.from('companies').select('id').order('created_at', { ascending: true }).limit(1);
-      primaryId = firstCompany?.[0]?.id || '';
+
+    if (companyId === primaryId) {
+      const { data: saved, error } = await supabase.from('products')
+        .update({ price, price_received_date: today })
+        .eq('id', item.product_id)
+        .select('id, price');
+      if (error || !saved || saved.length === 0) {
+        console.error('[preço→cadastro] products', error, { productId: item.product_id });
+        setNotification({ type: 'error', message: error?.message || 'O banco não gravou o preço no cadastro geral (nenhum produto atualizado).' });
+        return;
+      }
+      setProducts(prev => prev.map(p => (p.id === item.product_id ? { ...p, price, price_received_date: today } : p)));
     }
-    if (primaryId) {
-      const { error: stockError } = await supabase.from('product_company_stock')
-        .update({ price, price_received_date: today, updated_at: new Date().toISOString() })
-        .eq('product_id', item.product_id)
-        .eq('company_id', primaryId);
-      if (stockError) console.error('[preço→cadastro] erro ao espelhar em product_company_stock', stockError);
+
+    setCompanyPriceCache(prev => ({ ...prev, [`${companyId}:${item.product_id}`]: price }));
+    if (scopeStockCompanyId === companyId) {
+      setScopeStockMap(prev => {
+        if (!prev) return prev;
+        const next = new Map(prev);
+        next.set(item.product_id, { count: prev.get(item.product_id)?.count ?? 0, price });
+        return next;
+      });
     }
-    setProducts(prev => prev.map(p => (p.id === item.product_id ? { ...p, price, price_received_date: today } : p)));
-    setNotification({ type: 'success', message: `Preço de venda atualizado no cadastro: R$ ${price.toFixed(2).replace('.', ',')}` });
-    // Recarrega o cadastro em segundo plano para todas as telas (lista, busca, nota) refletirem o
-    // banco — inclusive campos que o banco ajusta sozinho (updated_at, triggers) — sem refresh manual.
-    void fetchProducts({ silent: true });
+    const companyName = companies.find((c: any) => c.id === companyId)?.name;
+    setNotification({ type: 'success', message: `Preço de venda atualizado no cadastro${companyName ? ` (${companyName})` : ''}: ${fmt(price)}` });
+    if (companyId === primaryId) void fetchProducts({ silent: true });
   };
 
   // Desfaz a conversão de medida deste item: volta à unidade, quantidade e preço por unidade da
@@ -6750,7 +6864,7 @@ export default function Page() {
   }, [showEditModal, editingProduct?.id]);
 
   const fmtEditRemoteValue = (field: string, value: any) => {
-    const def = EDIT_REMOTE_FIELDS.find(f => f.key === field);
+    const def = EDIT_REMOTE_FIELDS.find(f => f.key === field) ?? EDIT_REMOTE_STOCK_FIELDS.find(f => f.key === field);
     if (isBlankValue(value)) return '(vazio)';
     if (def?.kind === 'money') return `R$ ${(Number(value) || 0).toFixed(2).replace('.', ',')}`;
     if (def?.kind === 'image') return 'nova imagem';
@@ -6768,14 +6882,45 @@ export default function Page() {
   useEffect(() => {
     const row = remoteProductRow;
     if (!row || !showEditModal || !editingProduct || String(row.id) !== String(editingProduct.id)) return;
-    const base = editBaseRef.current;
-    if (!base) return;
-    const remote = editFormValuesFromRow(row);
     const primarySelected = !editProductCompanyId || editProductCompanyId === primaryCompanyId;
+    mergeRemoteEditValues(
+      String(row.id),
+      editFormValuesFromRow(row),
+      EDIT_REMOTE_FIELDS.filter(f => !f.stock || primarySelected),
+      primarySelected ? (primaryCompanyId || null) : null,
+      row.brand || '',
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteProductRow]);
+
+  // Mesma proteção para o Estoque & Preço da loja selecionada na janela (product_company_stock):
+  // é o que a janela mostra quando a loja não é a padrão (ex.: cabeçalho em outra loja).
+  useEffect(() => {
+    const row = remoteStockRow;
+    if (!row || !showEditModal || !editingProduct || String(row.product_id) !== String(editingProduct.id)) return;
+    if (!editProductCompanyId || row.company_id !== editProductCompanyId) return;
+    mergeRemoteEditValues(
+      String(row.product_id),
+      { price: Number(row.price) || 0, count: Number(row.count) || 0, costPrice: Number(row.cost_price) || 0 },
+      EDIT_REMOTE_STOCK_FIELDS,
+      editProductCompanyId,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteStockRow]);
+
+  function mergeRemoteEditValues(
+    productId: string,
+    remote: Record<string, any>,
+    fields: { key: string; label: string }[],
+    stockCacheCompanyId: string | null,
+    remoteBrand?: string,
+  ) {
+    const base = editBaseRef.current;
+    if (!base || !editingProduct) return;
+    const row = { id: productId, brand: remoteBrand };
     const patch: Record<string, any> = {};
     const notices: EditRemoteNotice[] = [];
-    for (const f of EDIT_REMOTE_FIELDS) {
-      if (f.stock && !primarySelected) continue;
+    for (const f of fields) {
       const remoteVal = remote[f.key];
       const baseVal = base[f.key];
       const localVal = editingProduct[f.key];
@@ -6792,9 +6937,19 @@ export default function Page() {
     if (Object.keys(patch).length > 0) {
       setEditingProduct((p: any) => (p && String(p.id) === String(row.id) ? { ...p, ...patch } : p));
       if ('price' in patch) setEditPriceDisplayFrom(Number(patch.price) || 0);
-      if (primarySelected && primaryCompanyId && ('price' in patch || 'count' in patch)) {
-        setEditProductStockCache(prev => prev[primaryCompanyId]
-          ? { ...prev, [primaryCompanyId]: { ...prev[primaryCompanyId], ...('price' in patch ? { price: patch.price } : {}), ...('count' in patch ? { count: patch.count } : {}) } }
+      if ('costPrice' in patch) {
+        const c = Number(patch.costPrice) || 0;
+        setEditProductCostPriceDisplay(c > 0 ? c.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
+      }
+      const cacheId = stockCacheCompanyId;
+      if (cacheId && ('price' in patch || 'count' in patch || 'costPrice' in patch)) {
+        setEditProductStockCache(prev => prev[cacheId]
+          ? { ...prev, [cacheId]: {
+              ...prev[cacheId],
+              ...('price' in patch ? { price: patch.price } : {}),
+              ...('count' in patch ? { count: patch.count } : {}),
+              ...('costPrice' in patch ? { costPrice: patch.costPrice } : {}),
+            } }
           : prev);
       }
       // A auditoria compara com esse snapshot: o que veio de outro computador não é alteração deste usuário.
@@ -6810,12 +6965,15 @@ export default function Page() {
     if (notices.length > 0) {
       setEditRemoteNotices(prev => [...prev.filter(n => !notices.some(x => x.field === n.field)), ...notices]);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remoteProductRow]);
+  }
 
   const applyRemoteEditValue = (notice: EditRemoteNotice) => {
     setEditingProduct((p: any) => (p ? { ...p, [notice.field]: notice.value } : p));
     if (notice.field === 'price') setEditPriceDisplayFrom(Number(notice.value) || 0);
+    if (notice.field === 'costPrice') {
+      const c = Number(notice.value) || 0;
+      setEditProductCostPriceDisplay(c > 0 ? c.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
+    }
     setEditRemoteNotices(prev => prev.filter(n => n.field !== notice.field));
   };
   const dismissEditRemoteNotice = (field: string) => setEditRemoteNotices(prev => prev.filter(n => n.field !== field));
@@ -14432,8 +14590,8 @@ export default function Page() {
                     })}
                     discrepancy={getItemDiscrepancy(idx, item)}
                     onRevertConversion={() => handleQuickEditRevert(idx)}
-                    registeredPrice={linked ? Number(linked.price) || 0 : null}
-                    onUpdateRegisteredPrice={isOwnerCtx ? () => handleQuickEditUpdateRegisteredPrice(idx) : undefined}
+                    registeredPrice={getQuickEditRegisteredPrice(item)}
+                    onUpdateRegisteredPrice={() => handleQuickEditUpdateRegisteredPrice(idx)}
                     checkBox={!!item.check_box}
                     checkShelf={!!item.check_shelf}
                     onCheckChange={(kind, checked) => updateItemState(idx, kind === 'box' ? { check_box: checked } : { check_shelf: checked })}

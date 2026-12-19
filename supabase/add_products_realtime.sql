@@ -16,8 +16,16 @@ BEGIN
   ) THEN
     ALTER PUBLICATION supabase_realtime ADD TABLE products;
   END IF;
+  -- Estoque & Preço por loja: é o que a lista e o cadastro mostram quando o cabeçalho está
+  -- numa loja que não é a empresa padrão.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'product_company_stock'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE product_company_stock;
+  END IF;
 END $$;
 
--- Conferir: deve listar a tabela products.
+-- Conferir: deve listar products e product_company_stock.
 SELECT schemaname, tablename FROM pg_publication_tables
-WHERE pubname = 'supabase_realtime' AND tablename = 'products';
+WHERE pubname = 'supabase_realtime' AND tablename IN ('products', 'product_company_stock');
