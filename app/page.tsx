@@ -16,11 +16,12 @@ import { RequestCenter } from '@/components/requests/RequestCenter';
 import { TaskRequestDetailModal } from '@/components/requests/TaskRequestDetailModal';
 import { ProductAlterationModal } from '@/components/requests/ProductAlterationModal';
 import {
-  CLEARED_DISCREPANCY, holdForCompany, isPendingShortage, mergeHeld, planHeldStock, readDiscrepancy,
+  CLEARED_DISCREPANCY, effectiveQty, holdForCompany, isPendingShortage, mergeHeld, planHeldStock, readDiscrepancy,
   stampDiscrepancy, withheldShare, type NoteDiscrepancy, type StockHeld,
 } from '@/lib/noteShortage';
 import { LogisticsCenter, ReviewNote, getNoteStatus, STATUS_META, StatusIcon, PendingShortagesWarning, noteHasUnpricedLinkedItems, type NoteStatus } from '@/components/requests/LogisticsCenter';
 import { ReceivedDateField } from '@/components/requests/ReceivedDateField';
+import { DiscrepancyModal, discrepancyHistory } from '@/components/requests/DiscrepancyForm';
 import { QuickEditItemModal, observationReasonLabel } from '@/components/requests/QuickEditItemModal';
 import { LabelPrintModal, TEMPLATE_LABELS, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
 // Pedidos de Compra — DESATIVADO da navegação (ver components/Sidebar.tsx). Import e componente mantidos para reativação futura.
@@ -781,11 +782,6 @@ export default function Page() {
   type DiscrepancyData = NoteDiscrepancy | null;
   const [viewingNoteDiscrepancies, setViewingNoteDiscrepancies] = useState<DiscrepancyData[]>([]);
   const [discrepancyModalIdx, setDiscrepancyModalIdx] = useState<number | null>(null);
-  const [discrepancyTab, setDiscrepancyTab] = useState<'falta' | 'sobra'>('falta');
-  const [discrepancyQty, setDiscrepancyQty] = useState('');
-  const [discrepancyMissingAll, setDiscrepancyMissingAll] = useState(false);
-  const [discrepancyObs, setDiscrepancyObs] = useState('');
-  const [discrepancyDisregarded, setDiscrepancyDisregarded] = useState(false);
 
   const [isApprovingNf, setIsApprovingNf] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
@@ -907,18 +903,9 @@ export default function Page() {
     }
     return total / units;
   };
-  // Quantidade efetiva de um item pra fins de total/markup da nota. Marcar "Falta"/"Sobra"
-  // sozinho é só registro/aviso — não altera o cálculo. Só quando o usuário ativa
-  // "Desconsiderar produto" a quantidade indicada passa a ser abatida: zera tudo se
-  // "Produto não veio" (falta total), ou abate só a qtd. informada (falta/sobra parcial).
-  const getEffectiveQty = (qty: number, discrepancy: DiscrepancyData | null | undefined): number => {
-    if (!discrepancy || !discrepancy.disregarded) return qty;
-    if (discrepancy.type === 'falta' && discrepancy.missingAll) return 0;
-    return Math.max(0, qty - (discrepancy.qty || 0));
-  };
   // Quantidade exibida na coluna Qtd. — sempre reflete a Falta/Sobra registrada assim que o
   // usuário salva o registro, independente do toggle "Confirmar divergência" (que agora só
-  // ajusta o Valor Total/Markup, ver getEffectiveQty acima). Mesmo padrão visual da coluna
+  // ajusta o Valor Total/Markup, ver effectiveQty em lib/noteShortage). Mesmo padrão visual da coluna
   // Qtd. Env. da Distribuição (DistributionManifestModal.tsx, getEffectiveReceivedQty).
   const getDisplayQty = (qty: number, discrepancy: DiscrepancyData | null | undefined): number => {
     if (!discrepancy) return qty;
@@ -932,11 +919,6 @@ export default function Page() {
   // `null ?? item.discrepancy` resolve pro item.discrepancy porque null é nullish — fazendo o
   // "Limpar" do modal de Divergência parecer não fazer nada (a linha volta a mostrar a
   // divergência antiga porque a leitura ignora o `null` explícito).
-  const shortageHistory = (d: NoteDiscrepancy): string => {
-    const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
-    const line = (verb: string, who?: string | null, iso?: string | null) => `${verb}${who ? ` por ${who}` : ''} em ${when(iso)}`;
-    return [d.at && line('Marcada', d.by, d.at), d.confirmedAt && line('Confirmada', d.confirmedBy, d.confirmedAt)].filter(Boolean).join(' · ');
-  };
   const getItemDiscrepancy = (idx: number, item: any): DiscrepancyData =>
     idx < viewingNoteDiscrepancies.length ? viewingNoteDiscrepancies[idx] : ((item?.discrepancy as DiscrepancyData) ?? null);
   // Progresso das 3 etapas do controle logístico "OK"/"Revisão" de um item: 1) cadastrado
@@ -4481,7 +4463,7 @@ export default function Page() {
       // final (pós-conversão de unidade), independente do item estar verificado.
       // Itens com divergência de "Falta" têm a quantidade abatida (ou zerada, se
       // "Produto não veio") antes de entrar nos totais/markup do relatório.
-      const qty    = getEffectiveQty(item.qty || 0, (item as any).discrepancy ?? null);
+      const qty    = effectiveQty(item.qty || 0, (item as any).discrepancy ?? null);
       const raw    = (item.price || 0) / (item.multiplier || 1);
       const { disc, sur } = calcAdj(raw, idx);
       const adj2   = raw - disc + sur;
@@ -13326,7 +13308,7 @@ export default function Page() {
                                       </td>
                                       <td style={{ ...tdP, textAlign: 'right', color: 'var(--rn-text)' }}>{adjCost > 0 ? `R$ ${adjCost.toFixed(2)}` : '-'}</td>
                                       <td style={{ ...tdP, textAlign: 'right', color: 'var(--rn-text)' }} className="font-black">{total > 0 ? `R$ ${total.toFixed(2)}` : '-'}</td>
-                                      <td style={tdP} title={[d && shortageHistory(d), d?.obs].filter(Boolean).join('\n') || undefined}>
+                                      <td style={tdP} title={[d && discrepancyHistory(d), d?.obs].filter(Boolean).join('\n') || undefined}>
                                         <span className={cn(
                                           'text-[10px] font-black px-1.5 py-0.5 rounded-full',
                                           isPendingShortage(d) ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-red-500/10 text-red-500 dark:text-red-400',
@@ -14201,12 +14183,6 @@ export default function Page() {
                                   <button
                                     onClick={e => {
                                       e.stopPropagation();
-                                      const existing = getItemDiscrepancy(idx, item);
-                                      setDiscrepancyTab(existing?.type ?? 'falta');
-                                      setDiscrepancyQty(existing && !existing.missingAll ? String(existing.qty || '') : '');
-                                      setDiscrepancyMissingAll(existing?.missingAll ?? false);
-                                      setDiscrepancyObs(existing?.obs ?? '');
-                                      setDiscrepancyDisregarded(existing?.disregarded ?? false);
                                       setDiscrepancyModalIdx(idx);
                                     }}
                                     title={
@@ -15459,6 +15435,7 @@ export default function Page() {
                       return { ...prev, items };
                     })}
                     discrepancy={getItemDiscrepancy(idx, item)}
+                    onDiscrepancyChange={d => setItemDiscrepancy(idx, d)}
                     measureConverted={!!viewingNoteMeasureConverted[idx]}
                     onRevertConversion={() => { void handleQuickEditRevert(idx); }}
                     registeredPrice={getQuickEditRegisteredPrice(item)}
@@ -15802,7 +15779,7 @@ export default function Page() {
                           const cost = (viewingNoteItemPrices[idx] ?? item.price ?? 0) / ((viewingNoteMultipliers[idx] ?? item.multiplier) || 1);
                           const rawQty = viewingNoteQtys[idx] ?? item.qty ?? 0;
                           const discrepancy = getItemDiscrepancy(idx, item);
-                          const qty = getEffectiveQty(rawQty, discrepancy);
+                          const qty = effectiveQty(rawQty, discrepancy);
                           const { disc: discAmt, sur: surAmt } = calcAdjAmounts(cost, qty, idx, adjColumns);
                           const adjCost   = cost - discAmt + surAmt;
                           const sellPrice = viewingNoteSellPrices[idx] ?? (item as any).product_price ?? 0;
@@ -15885,306 +15862,17 @@ export default function Page() {
 
               {/* ── Discrepancy Modal ─────────────────────────────────────── */}
               <AnimatePresence>
-                {discrepancyModalIdx !== null && (() => {
-                  const item = viewingReviewNote.items[discrepancyModalIdx];
-                  const isFalta = discrepancyTab === 'falta';
-                  const accentCls = isFalta ? 'text-red-500 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400';
-                  const saved = getItemDiscrepancy(discrepancyModalIdx, item);
-                  const editingFalta = isFalta && saved?.type === 'falta';
-                  const missingQty = isFalta && !discrepancyMissingAll && !(parseFloat(discrepancyQty) > 0);
-                  const accentRing = isFalta ? 'focus:ring-red-400/40' : 'focus:ring-emerald-400/40';
-
-                  const handleSaveDiscrepancy = () => {
-                    const qty = isFalta && discrepancyMissingAll ? 0 : (parseFloat(discrepancyQty) || 0);
-                    setItemDiscrepancy(discrepancyModalIdx, {
-                      type: discrepancyTab,
-                      qty,
-                      missingAll: isFalta && discrepancyMissingAll,
-                      obs: discrepancyObs.trim(),
-                      disregarded: discrepancyDisregarded,
-                    });
-                    setDiscrepancyModalIdx(null);
-                  };
-
-                  const handleClearDiscrepancy = () => {
-                    setItemDiscrepancy(discrepancyModalIdx, null);
-                    setDiscrepancyModalIdx(null);
-                  };
-
-                  return (
-                    <motion.div
-                      key="discrepancy-overlay"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.15 }}
-                      className="absolute inset-0 z-[200] flex items-center justify-center"
-                      style={{ backdropFilter: 'blur(6px)', backgroundColor: 'rgba(10,10,8,0.72)' }}
-                      onClick={() => setDiscrepancyModalIdx(null)}
-                    >
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.95, y: 10 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                        transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-                        className="bg-[#F0E7CC] dark:bg-[#1E1E18] border border-black/10 dark:border-white/[0.08] rounded-3xl shadow-2xl w-full max-w-[520px] mx-4 overflow-hidden"
-                        onClick={e => e.stopPropagation()}
-                      >
-                        {/* Header — mesmo padrão do modal "Editar Produto": header amarelo, icon chip grande */}
-                        <div className="px-6 py-5 flex items-center gap-3.5 bg-[#FFE500] border-b border-[#D4C000] dark:border-[#C8B800]">
-                          <span className={cn(
-                            "w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 bg-black/[0.09]",
-                            isFalta ? "dark:bg-[#D81E1E]/[0.16] dark:text-[#D81E1E] text-[#D81E1E]" : "dark:bg-emerald-500/[0.16] dark:text-emerald-500 text-emerald-600"
-                          )}>
-                            <AlertTriangle size={20} />
-                          </span>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] font-black uppercase tracking-[0.12em] text-[#1A1A0E]/45">Divergência</p>
-                            <h2 className="text-lg font-extrabold text-[#1A1A0E] leading-tight truncate mt-0.5">{item?.name || item?.original_description || `Item ${discrepancyModalIdx + 1}`}</h2>
-                          </div>
-                          <button
-                            onClick={() => setDiscrepancyModalIdx(null)}
-                            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-black/[0.08] border border-black/10 text-black/50 hover:bg-black/[0.14] transition-colors"
-                          >
-                            <X size={16} />
-                          </button>
-                        </div>
-
-                        {/* Tab switcher */}
-                        <div className="px-6 pt-5 pb-0 flex gap-2">
-                          <button
-                            onClick={() => setDiscrepancyTab('falta')}
-                            className={cn(
-                              "flex-1 py-2.5 rounded-xl text-sm font-black transition-all",
-                              discrepancyTab === 'falta'
-                                ? "bg-red-500/10 dark:bg-red-500/15 text-red-500 dark:text-red-400 border border-red-500/30"
-                                : "bg-black/[0.04] dark:bg-white/[0.04] text-black/35 dark:text-white/35 border border-black/[0.08] dark:border-white/[0.06] hover:bg-black/[0.07] dark:hover:bg-white/[0.08] hover:text-black/55 dark:hover:text-white/55"
-                            )}
-                            style={{ transition: 'all 160ms cubic-bezier(0.23,1,0.32,1)' }}
-                          >
-                            Falta
-                          </button>
-                          <button
-                            onClick={() => setDiscrepancyTab('sobra')}
-                            className={cn(
-                              "flex-1 py-2.5 rounded-xl text-sm font-black transition-all",
-                              discrepancyTab === 'sobra'
-                                ? "bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-                                : "bg-black/[0.04] dark:bg-white/[0.04] text-black/35 dark:text-white/35 border border-black/[0.08] dark:border-white/[0.06] hover:bg-black/[0.07] dark:hover:bg-white/[0.08] hover:text-black/55 dark:hover:text-white/55"
-                            )}
-                            style={{ transition: 'all 160ms cubic-bezier(0.23,1,0.32,1)' }}
-                          >
-                            Sobra
-                          </button>
-                        </div>
-
-                        {/* Body */}
-                        <div className="px-6 py-5 space-y-4">
-                          <AnimatePresence mode="wait">
-                            {isFalta ? (
-                              <motion.div
-                                key="falta"
-                                initial={{ opacity: 0, x: -6 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                exit={{ opacity: 0, x: 6 }}
-                                transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-                                className="bg-white dark:bg-[#252520] border border-black/[0.07] dark:border-white/[0.07] rounded-2xl p-4 flex items-center gap-5"
-                              >
-                                {/* Toggle: não veio */}
-                                <button
-                                  type="button"
-                                  onClick={() => setDiscrepancyMissingAll(v => !v)}
-                                  className="flex-1 flex items-center gap-3 text-left"
-                                >
-                                  <div className={cn(
-                                    "w-9 h-5 rounded-full relative shrink-0 transition-colors",
-                                    discrepancyMissingAll ? "bg-red-500" : "bg-black/[0.14] dark:bg-white/[0.12]"
-                                  )} style={{ transition: 'background 180ms cubic-bezier(0.23,1,0.32,1)' }}>
-                                    <span className={cn(
-                                      "absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all",
-                                      discrepancyMissingAll ? "left-4" : "left-0.5"
-                                    )} style={{ transition: 'left 180ms cubic-bezier(0.23,1,0.32,1)' }} />
-                                  </div>
-                                  <span className="text-sm font-semibold text-black/70 dark:text-white/70">Produto não veio</span>
-                                </button>
-
-                                {/* Qty input */}
-                                <AnimatePresence>
-                                  {!discrepancyMissingAll && (
-                                    <motion.div
-                                      initial={{ opacity: 0, width: 0 }}
-                                      animate={{ opacity: 1, width: 'auto' }}
-                                      exit={{ opacity: 0, width: 0 }}
-                                      transition={{ duration: 0.15 }}
-                                      className="overflow-hidden flex items-stretch gap-5 flex-1"
-                                    >
-                                      <div className="w-px self-stretch bg-black/[0.08] dark:bg-white/[0.08] shrink-0" />
-                                      <div className="flex-1 min-w-[140px]">
-                                        <label className="block text-[10px] font-extrabold uppercase tracking-wide text-black/45 dark:text-white/35 mb-1.5">
-                                          Qtd. faltando
-                                        </label>
-                                        <input
-                                          type="number"
-                                          min="0"
-                                          step="1"
-                                          value={discrepancyQty}
-                                          onChange={e => setDiscrepancyQty(e.target.value)}
-                                          autoFocus
-                                          placeholder="0"
-                                          onWheel={blockWheelChange}
-                                          className={cn(
-                                            "w-full bg-black/[0.035] dark:bg-white/[0.05] border rounded-xl px-3.5 py-2.5 text-sm font-bold text-[#1A1A0E] dark:text-[#f2f0e3] focus:outline-none focus:ring-2 transition-all [appearance:textfield] [&::-webkit-inner-spin-button]:hidden [&::-webkit-outer-spin-button]:hidden",
-                                            "border-black/[0.10] dark:border-white/[0.10]", accentRing
-                                          )}
-                                          style={{ transition: 'box-shadow 150ms ease' }}
-                                        />
-                                      </div>
-                                    </motion.div>
-                                  )}
-                                </AnimatePresence>
-                              </motion.div>
-                            ) : (
-                              <motion.div
-                                key="sobra"
-                                initial={{ opacity: 0, x: 6 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                exit={{ opacity: 0, x: -6 }}
-                                transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-                                className="bg-white dark:bg-[#252520] border border-black/[0.07] dark:border-white/[0.07] rounded-2xl p-4"
-                              >
-                                <label className="block text-[10px] font-extrabold uppercase tracking-wide text-black/45 dark:text-white/35 mb-1.5">
-                                  Qtd. sobrando
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="1"
-                                  value={discrepancyQty}
-                                  onChange={e => setDiscrepancyQty(e.target.value)}
-                                  autoFocus
-                                  placeholder="0"
-                                  onWheel={blockWheelChange}
-                                  className={cn(
-                                    "w-full bg-black/[0.035] dark:bg-white/[0.05] border rounded-xl px-3.5 py-2.5 text-sm font-bold text-[#1A1A0E] dark:text-[#f2f0e3] focus:outline-none focus:ring-2 transition-all [appearance:textfield] [&::-webkit-inner-spin-button]:hidden [&::-webkit-outer-spin-button]:hidden",
-                                    "border-black/[0.10] dark:border-white/[0.10]", accentRing
-                                  )}
-                                  style={{ transition: 'box-shadow 150ms ease' }}
-                                />
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-
-                          {isFalta && (
-                            <div>
-                              <span className="block text-[10px] font-extrabold uppercase tracking-wide text-black/45 dark:text-white/35 mb-1.5">Situação da falta</span>
-                              <div className="flex gap-2">
-                                {([[false, 'A revisar'], [true, 'Confirmada']] as const).map(([value, label]) => (
-                                  <button
-                                    key={label}
-                                    type="button"
-                                    aria-pressed={discrepancyDisregarded === value}
-                                    onClick={() => setDiscrepancyDisregarded(value)}
-                                    className={cn(
-                                      'flex-1 py-2.5 rounded-xl text-sm font-black border transition-colors',
-                                      discrepancyDisregarded !== value
-                                        ? 'bg-black/[0.04] dark:bg-white/[0.04] text-black/35 dark:text-white/35 border-black/[0.08] dark:border-white/[0.06] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]'
-                                        : value
-                                          ? 'bg-red-500/10 dark:bg-red-500/15 text-red-500 dark:text-red-400 border-red-500/30'
-                                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40',
-                                    )}
-                                  >
-                                    {label}
-                                  </button>
-                                ))}
-                              </div>
-                              <p className="text-[11px] font-semibold leading-[1.45] text-black/50 dark:text-white/45 mt-1.5">
-                                {discrepancyDisregarded
-                                  ? 'Abate a quantidade que faltou do valor total e do markup da nota.'
-                                  : 'Fica na lista de faltas a revisar. O valor da nota não muda.'}
-                              </p>
-                              {editingFalta && saved?.at && (
-                                <p className="text-[11px] font-semibold text-black/40 dark:text-white/35 mt-1">{shortageHistory(saved)}</p>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Confirmar divergência (sobra) — agora só ajusta o VALOR (Valor Total/Markup da
-                              nota), não a quantidade. A quantidade exibida na coluna Qtd. já é
-                              ajustada automaticamente ao salvar este registro, com ou sem este toggle. */}
-                          {!isFalta && <div className={cn(
-                            "rounded-2xl border-[1.5px] border-dashed px-4 py-3.5 transition-colors",
-                            discrepancyDisregarded
-                              ? "border-[#DDD000] dark:border-amber-400/30 bg-[#FFE500]/[0.14] dark:bg-amber-400/[0.07]"
-                              : "border-black/15 dark:border-white/[0.10] bg-black/[0.02] dark:bg-white/[0.02]"
-                          )}>
-                            <div className="flex items-center gap-2.5">
-                              <span className="w-7 h-7 rounded-[9px] bg-[#92400E]/[0.12] dark:bg-amber-400/[0.14] text-[#92400E] dark:text-amber-300 flex items-center justify-center shrink-0">
-                                <Ban size={14} strokeWidth={2.3} />
-                              </span>
-                              <span className="text-[12.5px] font-black text-[#92400E] dark:text-amber-300 flex-1">Confirmar divergência</span>
-                              <button
-                                type="button"
-                                onClick={() => setDiscrepancyDisregarded(v => !v)}
-                                className={cn(
-                                  "w-9 h-5 rounded-full relative shrink-0 transition-colors",
-                                  discrepancyDisregarded ? "bg-amber-500" : "bg-[#92400E]/20 dark:bg-amber-400/20"
-                                )}
-                                style={{ transition: 'background 180ms cubic-bezier(0.23,1,0.32,1)' }}
-                              >
-                                <span className={cn(
-                                  "absolute top-0.5 w-4 h-4 rounded-full shadow transition-all bg-white dark:bg-[#1A1A0E]",
-                                  discrepancyDisregarded ? "left-4" : "left-0.5"
-                                )} style={{ transition: 'left 180ms cubic-bezier(0.23,1,0.32,1)' }} />
-                              </button>
-                            </div>
-                            <p className="text-[11px] font-semibold leading-[1.45] text-[#92400E]/85 dark:text-amber-300/75 mt-1.5">
-                              Ajusta o valor: subtrai (Falta) ou soma (Sobra) o preço unitário × quantidade divergente do Valor Total e do Markup da nota.
-                            </p>
-                          </div>}
-
-                          {/* Observations */}
-                          <div>
-                            <label className="block text-[10px] font-extrabold uppercase tracking-wide text-black/45 dark:text-white/35 mb-1.5">
-                              Observações
-                            </label>
-                            <textarea
-                              value={discrepancyObs}
-                              onChange={e => setDiscrepancyObs(e.target.value)}
-                              placeholder="Detalhes adicionais sobre a divergência..."
-                              rows={2}
-                              className="w-full bg-black/[0.035] dark:bg-white/[0.05] border border-black/[0.10] dark:border-white/[0.10] rounded-xl px-3.5 py-2.5 text-sm text-[#1A1A0E] dark:text-[#f2f0e3] placeholder:text-black/25 dark:placeholder:text-white/20 focus:outline-none focus:ring-2 focus:ring-black/10 dark:focus:ring-white/20 resize-none transition-all"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Footer actions */}
-                        <div className="px-6 pb-6 flex gap-2.5">
-                          <button
-                            onClick={handleClearDiscrepancy}
-                            className="flex-1 py-3 rounded-xl bg-black/[0.08] dark:bg-white/[0.04] border border-black/[0.14] dark:border-white/[0.07] text-sm font-bold text-black/55 dark:text-white/45 hover:bg-black/[0.13] dark:hover:bg-white/[0.08] hover:text-black/70 dark:hover:text-white/65 transition-all active:scale-[0.97]"
-                            style={{ transition: 'all 150ms cubic-bezier(0.23,1,0.32,1)' }}
-                          >
-                            {editingFalta ? 'Item encontrado' : 'Limpar'}
-                          </button>
-                          <button
-                            onClick={handleSaveDiscrepancy}
-                            disabled={missingQty}
-                            title={missingQty ? 'Informe a quantidade que faltou' : undefined}
-                            className={cn(
-                              "flex-1 disabled:opacity-40 disabled:pointer-events-none py-3 rounded-xl text-sm font-black text-white shadow-lg transition-all active:scale-[0.97]",
-                              isFalta
-                                ? "bg-red-500 hover:bg-red-600 shadow-red-500/25"
-                                : "bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/25"
-                            )}
-                            style={{ transition: 'all 150ms cubic-bezier(0.23,1,0.32,1)' }}
-                          >
-                            Salvar
-                          </button>
-                        </div>
-                      </motion.div>
-                    </motion.div>
-                  );
-                })()}
+                {discrepancyModalIdx !== null && viewingReviewNote.items[discrepancyModalIdx] && (
+                  <DiscrepancyModal
+                    key={discrepancyModalIdx}
+                    title={viewingReviewNote.items[discrepancyModalIdx].name || viewingReviewNote.items[discrepancyModalIdx].original_description || `Item ${discrepancyModalIdx + 1}`}
+                    saved={getItemDiscrepancy(discrepancyModalIdx, viewingReviewNote.items[discrepancyModalIdx])}
+                    total={Number(viewingNoteQtys[discrepancyModalIdx] ?? viewingReviewNote.items[discrepancyModalIdx].qty) || 0}
+                    onSave={d => { setItemDiscrepancy(discrepancyModalIdx, d); setDiscrepancyModalIdx(null); }}
+                    onClear={() => { setItemDiscrepancy(discrepancyModalIdx, null); setDiscrepancyModalIdx(null); }}
+                    onClose={() => setDiscrepancyModalIdx(null)}
+                  />
+                )}
               </AnimatePresence>
 
               {/* Adj column creation dialog */}

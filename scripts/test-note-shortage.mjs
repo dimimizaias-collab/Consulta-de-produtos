@@ -74,3 +74,9 @@ t('quem marcou é mantido ao confirmar', () => {
   assert.deepEqual([b.by, b.at, b.confirmedBy, b.confirmedAt], ['Ana', 't1', 'Beto', 't2']);
   assert.equal(S.countPendingShortages([{ discrepancy: a }, { discrepancy: b }, {}]), 1);
 });
+
+t('valor da nota: só muda com a falta confirmada ou a sobra somada', () => {
+  const sobra = { ...falta(3), type: 'sobra' };
+  const on = d => ({ ...d, disregarded: true });
+  assert.deepEqual([null, falta(3), on(falta(3)), on(tudo()), on(falta(20)), sobra, on(sobra)].map(d => S.effectiveQty(10, d)), [10, 10, 7, 0, 0, 10, 13]);
+});

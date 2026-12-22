@@ -3,11 +3,13 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
-  X, Zap, Lock, ArrowRight, ArrowLeft, Copy, Check, Search, Plus, CheckCircle2, Layers, Truck, Pencil, Loader2,
+  X, Zap, Lock, ArrowUp, ArrowDown, ArrowRight, ArrowLeft, Copy, Check, Search, Plus, CheckCircle2, Layers, Truck, Pencil, Loader2,
   CircleHelp, ChevronDown, Trash2, Undo2, Printer, Package, Store, AlertTriangle, ArrowLeftRight, CloudUpload, Flag, Send,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
+import { isPendingShortage, type NoteDiscrepancy } from '@/lib/noteShortage';
+import { DiscrepancyForm, discrepancyDraft, discrepancyHistory, type DiscrepancyDraft } from '@/components/requests/DiscrepancyForm';
 
 export interface QuickEditProduct {
   id: string;
@@ -96,7 +98,8 @@ interface QuickEditItemModalProps {
   /** Grava o Preço Venda da nota no cadastro do produto. Ausente fora da visão da empresa dona. */
   onUpdateRegisteredPrice?: () => Promise<void>;
   /** Falta/sobra registrada no item (null = sem divergência). */
-  discrepancy: { type: 'falta' | 'sobra'; qty: number; missingAll: boolean; disregarded?: boolean } | null;
+  discrepancy: NoteDiscrepancy | null;
+  onDiscrepancyChange: (d: NoteDiscrepancy | null) => void;
   /** Conferências do usuário: caixa (quantidades que vieram) e prateleira/estoque físico. */
   checkBox: boolean;
   checkShelf: boolean;
@@ -148,6 +151,10 @@ const groupCls = 'flex flex-col px-3 border-l border-[#EFE8D2] dark:border-white
 const tipCls = "pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 scale-95 opacity-0 group-hover:opacity-100 group-hover:scale-100 transition-all duration-100 bg-[#3a3a32] text-[#f2f0e3] text-[10px] font-bold px-2 py-1 whitespace-nowrap shadow-lg z-[5]";
 const actCls = 'w-[34px] h-[34px] flex items-center justify-center transition-all active:scale-[0.95]';
 const actIdleCls = 'border border-dashed border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-[#1A1A0E]/45 dark:text-[#F2F0E3]/40 hover:text-[#D81E1E] hover:border-[#D81E1E]/45 hover:bg-[#D81E1E]/[0.06]';
+
+const discBtnCls = 'h-7 px-2.5 inline-flex items-center gap-1.5 border text-[11px] font-extrabold whitespace-nowrap transition-all duration-[130ms] active:scale-[0.97]';
+const discRedCls = 'border-[#D81E1E]/45 text-[#C81A1A] dark:text-red-400 hover:bg-[#D81E1E]/[0.08]';
+const discGreenCls = 'border-emerald-500/50 text-[#0A7A55] dark:text-[#34D399] hover:bg-emerald-500/[0.10]';
 
 type EditField = 'desc' | 'code' | 'ean' | 'cost';
 
@@ -362,6 +369,11 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
   const [obsPanel, setObsPanel] = useState(openObservation && !!observation);
   const [obsDraft, setObsDraft] = useState<{ reason: ItemObservationReason; text: string } | null>(null);
 
+  // Falta/sobra: rascunho aberto na própria janela (null = fechado).
+  const [discDraft, setDiscDraft] = useState<DiscrepancyDraft | null>(null);
+  const openDisc = (type: DiscrepancyDraft['type']) => { setDiscDraft(discrepancyDraft(discrepancy, type)); setBlockedMsg(false); };
+  const closeDisc = () => { setDiscDraft(null); setBlockedMsg(false); };
+
   const supUnitRef = useRef<HTMLInputElement>(null);
   const multRef = useRef<HTMLInputElement>(null);
   const costRef = useRef<HTMLInputElement>(null);
@@ -387,6 +399,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
     setDdOpen(false);
     setObsPanel(openObservation && !!observation);
     setObsDraft(null);
+    setDiscDraft(null);
   }
   useEffect(() => {
     const t = setTimeout(() => supUnitRef.current?.focus(), 60);
@@ -419,7 +432,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
   const sellValue = focused === 'sell' ? sellDraft : (sellPrice > 0 ? sellPrice.toFixed(2) : '');
   const markupValue = focused === 'markup' ? markupDraft : (markup === null ? '' : markup.toFixed(1));
 
-  const blocked = !!editing || !!obsDraft;
+  const blocked = !!editing || !!obsDraft || !!discDraft;
   const tryNavigate = (delta: number) => {
     if (blocked) {
       setShakeKey(k => k + 1);
@@ -511,6 +524,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
       if (e.key === 'Escape') {
         e.preventDefault();
         if (ddOpen || searchMode) exitSearch();
+        else if (discDraft) closeDisc();
         else if (obsDraft) obsCancel();
         else if (editing) confirmEdit();
         else tryClose();
@@ -584,6 +598,19 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
             {/* Divergências de preço/conversão — visível a todos; o admin resolve */}
             <div className="flex flex-wrap items-center gap-2 pl-[17px] pr-3.5 py-2 bg-white dark:bg-[#1E1E18] border-b border-[#E6DDC2] dark:border-white/[0.08]">
               <span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#1A1A0E]/45 dark:text-[#F2F0E3]/40">Divergências</span>
+              {(['falta', 'sobra'] as const).map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-expanded={discDraft?.type === t}
+                  onClick={() => (discDraft?.type === t ? closeDisc() : openDisc(t))}
+                  className={cn(discBtnCls, t === 'falta' ? discRedCls : discGreenCls,
+                    discDraft?.type === t && (t === 'falta' ? 'bg-[#D81E1E]/[0.14]' : 'bg-emerald-500/[0.16]'))}
+                >
+                  {t === 'falta' ? <><ArrowDown size={11} strokeWidth={2.6} /> Falta</> : <><ArrowUp size={11} strokeWidth={2.6} /> Sobra</>}
+                </button>
+              ))}
+              <span className="w-px h-[18px] bg-[#E0D8BF] dark:bg-white/[0.12]" />
               {(['preco', 'conversao'] as ItemFlagType[]).map(t => (
                 <button
                   key={t}
@@ -627,6 +654,20 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
                 </div>
               )}
             </div>
+
+            {discDraft && (
+              <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}>
+                <DiscrepancyForm
+                  inline
+                  draft={discDraft}
+                  setDraft={setDiscDraft}
+                  saved={discrepancy}
+                  total={realQty}
+                  onCancel={closeDisc}
+                  onSave={d => { props.onDiscrepancyChange(d); closeDisc(); }}
+                />
+              </motion.div>
+            )}
 
             {/* Parte superior: identificação do item na nota */}
             <fieldset disabled={!isAdmin} className="contents">
@@ -862,29 +903,44 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
                     <button type="button" onClick={props.onZapClick} className={cn(actCls, hasMapping ? 'border border-amber-500/55 bg-[#FFE500] text-[#1A1A0E] hover:bg-[#F5DB00]' : actIdleCls)}>
                       <Zap size={13} className={hasMapping ? 'fill-[#1A1A0E]/25' : undefined} />
                     </button>
-                    <span className={tipCls}>{hasMapping ? (isTranslation ? 'Tradução permanente salva' : 'Usar tradução permanente') : 'Criar e Vincular'}</span>
+                    <span className={cn(tipCls, 'left-auto right-0 translate-x-0')}>{hasMapping ? (isTranslation ? 'Tradução permanente salva' : 'Usar tradução permanente') : 'Criar e Vincular'}</span>
                   </div>
                 </div>
               </div>
             </div>
 
-            {discrepancy && (
-              <div className="flex flex-wrap items-center gap-2 pl-[17px] pr-3.5 py-2 bg-amber-400/[0.14] dark:bg-amber-300/[0.08] border-b border-amber-500/35">
-                <span className="flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-[0.08em] text-amber-800 dark:text-amber-300">
-                  <AlertTriangle size={13} strokeWidth={2.6} /> Atenção
+            {/* Falta/sobra registrada — fora do fieldset: os conferentes também revisam */}
+            </fieldset>
+            {discrepancy && !discDraft && (
+              <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1.5 pl-[17px] pr-3.5 py-2 border-b',
+                isPendingShortage(discrepancy) ? 'bg-amber-400/20 dark:bg-amber-300/[0.12] border-amber-500/45 text-[#92400E] dark:text-[#FCD34D]'
+                  : discrepancy.type === 'falta' ? 'bg-[#D81E1E]/[0.08] border-[#D81E1E]/35 text-[#C81A1A] dark:text-red-400'
+                  : 'bg-emerald-500/[0.09] border-emerald-500/35 text-[#0A7A55] dark:text-[#34D399]')}>
+                <span className="flex items-center gap-1.5 text-[12px] font-extrabold">
+                  <AlertTriangle size={13} strokeWidth={2.6} />
+                  {discrepancy.type === 'sobra'
+                    ? `Sobra: ${discrepancy.qty.toLocaleString('pt-BR')} un.${discrepancy.disregarded ? ' (somada ao valor)' : ''}`
+                    : `${discrepancy.disregarded ? 'Falta confirmada' : 'Falta a revisar'}: ${discrepancy.missingAll ? 'produto não veio' : `${discrepancy.qty.toLocaleString('pt-BR')} de ${realQty.toLocaleString('pt-BR')} un.`}`}
                 </span>
-                {discrepancy?.type === 'falta' && (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-red-500/[0.1] dark:bg-red-400/[0.12] border border-red-500/40 text-[11px] font-bold text-red-700 dark:text-red-400">
-                    {discrepancy.disregarded ? 'Falta confirmada' : 'Falta a revisar'}: {discrepancy.missingAll ? 'produto não veio' : `${discrepancy.qty} un.`}
-                  </span>
-                )}
-                {discrepancy?.type === 'sobra' && (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-500/[0.1] dark:bg-emerald-400/[0.12] border border-emerald-500/40 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                    Sobra registrada: {discrepancy.qty} un.
-                  </span>
-                )}
+                <span className="min-w-0 text-[11px] font-semibold text-[#1A1A0E]/60 dark:text-[#F2F0E3]/55 break-words">
+                  {[discrepancyHistory(discrepancy), discrepancy.obs].filter(Boolean).join(' · ')}
+                </span>
+                <div className="ml-auto flex flex-wrap gap-1.5">
+                  <button type="button" onClick={() => openDisc(discrepancy.type)} className={cn(discBtnCls, 'border-current hover:bg-black/[0.05] dark:hover:bg-white/[0.06]')}>
+                    <Pencil size={11} strokeWidth={2.6} /> Editar
+                  </button>
+                  <button type="button" onClick={() => props.onDiscrepancyChange(null)} className={cn(discBtnCls, discGreenCls)}>
+                    {discrepancy.type === 'falta' ? <><Check size={11} strokeWidth={3} /> Item encontrado</> : 'Limpar'}
+                  </button>
+                  {isPendingShortage(discrepancy) && (
+                    <button type="button" onClick={() => props.onDiscrepancyChange({ ...discrepancy, disregarded: true })} className={cn(discBtnCls, discRedCls)}>
+                      Confirmar falta
+                    </button>
+                  )}
+                </div>
               </div>
             )}
+            <fieldset disabled={!isAdmin} className="contents">
 
             {(obsPanel || obsDraft) && (observation || obsDraft) && (
               <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}>
@@ -1245,7 +1301,9 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
             <span className={cn('w-[7px] h-[7px] rounded-full shrink-0',
               blocked ? 'bg-[#D81E1E]' : saving ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500')} />
             <span className="truncate">
-              {obsDraft && !editing
+              {discDraft && !editing
+                ? 'Salve ou cancele a falta/sobra para continuar'
+                : obsDraft && !editing
                 ? 'Observação em edição — salve ou cancele para trocar de produto ou fechar'
                 : editing
                 ? 'Campo em edição — confirme ✓ para trocar de produto ou fechar'

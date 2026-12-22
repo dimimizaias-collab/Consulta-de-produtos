@@ -28,6 +28,16 @@ export function readDiscrepancy(stateValue: any, itemValue?: any): NoteDiscrepan
   return d && !d.cleared ? d : null;
 }
 
+/**
+ * Quantidade que conta no valor e no markup da nota. O registro sozinho é só aviso; com
+ * `disregarded`, a falta confirmada abate e a sobra soma.
+ */
+export function effectiveQty(qty: number, d: NoteDiscrepancy | null | undefined): number {
+  if (!d?.disregarded) return qty;
+  if (d.type === 'sobra') return qty + num(d.qty);
+  return d.missingAll ? 0 : Math.max(0, qty - num(d.qty));
+}
+
 export const isPendingShortage = (d: any): boolean => d?.type === 'falta' && !d.disregarded;
 
 export const countPendingShortages = (items: any[] | null | undefined): number =>
