@@ -10,16 +10,17 @@ import {
 import { cn } from '@/lib/utils';
 import { holdNote } from '@/lib/noteMerge';
 import { NoteAutoSaveStatus, type NoteAutoSaveState } from '@/components/shared/NoteAutoSaveStatus';
-import { getNoteStatus, STATUS_META, StatusIcon, type ReviewNote, type NoteStatus } from '@/components/requests/LogisticsCenter';
+import { countPendingShortages, isPendingShortage, type NoteDiscrepancy } from '@/lib/noteShortage';
+import { getNoteStatus, PendingShortagesWarning, STATUS_META, StatusIcon, type ReviewNote, type NoteStatus } from '@/components/requests/LogisticsCenter';
 import { EanProblemButton, type EanProblem } from '@/components/shared/EanProblemButton';
 import type { EanCodeEntry } from '@/components/shared/EanCodesEditor';
 import { MotherProductModal, saveMotherPackage, type MotherPackageDraft } from '@/components/inventory/MotherProductModal';
 import { supabase } from '@/lib/supabase';
 
 // Mesma forma de dados da Falta/Sobra do desktop (ver DiscrepancyData em app/page.tsx) —
-// gravada direto em item.discrepancy, então o cálculo de estoque na aprovação (que já lê esse
+// gravada em item.discrepancy por onDiscrepancyChange, então o cálculo de estoque na aprovação (que já lê esse
 // campo hoje) funciona igual não importa se o registro veio do mobile ou do desktop.
-type DiscrepancyData = { type: 'falta' | 'sobra'; qty: number; missingAll: boolean; obs: string; disregarded?: boolean } | null;
+type DiscrepancyData = NoteDiscrepancy | null;
 
 const blockWheelChange = (e: React.WheelEvent<HTMLInputElement>) => e.currentTarget.blur();
 
@@ -124,6 +125,7 @@ interface MobileNoteViewProps {
   onDownload: () => void;
 
   setNote: (note: ReviewNote) => void;
+  onDiscrepancyChange: (idx: number, value: NoteDiscrepancy | null) => void;
   /** Empresas cadastradas em Configurações > Dados — usadas no campo Empresa da aba Recebimento */
   companies?: { id: string; nome_fantasia: string }[];
   onClose: () => void;
@@ -558,7 +560,7 @@ export function MobileNoteView({
   verified, setVerified, reviewTimestamps, setReviewTimestamps, units, multipliers, distribuicao, setDistribuicao,
   distribMode, setDistribMode,
   mode, onModeChange, adjColumns, onAddAdjColumn, onRemoveAdjColumn, onDownload,
-  setNote, companies = [], onClose, onSave, savingNote, autoSave = null, onRetryAutoSave, onDelete, onVarios,
+  setNote, onDiscrepancyChange, companies = [], onClose, onSave, savingNote, autoSave = null, onRetryAutoSave, onDelete, onVarios,
   onChangeStatus, savingStatus = false, onAddRow,
   eanProblems = [],
   onReportEanProblem,
@@ -573,7 +575,7 @@ export function MobileNoteView({
   const [noteEditorTab, setNoteEditorTab] = useState<'produtos' | 'recebimento'>('produtos');
   const [statusConfirm, setStatusConfirm] = useState<NoteStatus | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [itemFilter, setItemFilter] = useState<'todos' | 'sem_ean' | 'pendentes' | 'duplicados' | 'sem_preco_venda' | 'sem_unidade'>('todos');
+  const [itemFilter, setItemFilter] = useState<'todos' | 'sem_ean' | 'pendentes' | 'faltas' | 'duplicados' | 'sem_preco_venda' | 'sem_unidade'>('todos');
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [exitConfirm, setExitConfirm] = useState(false);
@@ -688,9 +690,12 @@ export function MobileNoteView({
   const semPrecoVendaCount = items.reduce((s, _, i) => s + (itemHasNoSellPrice(i) ? 1 : 0), 0);
   const semUnidadeCount = items.reduce((s, _, i) => s + (itemHasNoUnit(i) ? 1 : 0), 0);
 
+  const pendingShortages = countPendingShortages(items);
+
   const filteredItems = items.map((item, i) => ({ item, i })).filter(({ item, i }) => {
     if (itemFilter === 'sem_ean' && !itemHasNoEan(i)) return false;
     if (itemFilter === 'pendentes' && stageProgress(i).completed === 3) return false;
+    if (itemFilter === 'faltas' && !isPendingShortage(item.discrepancy)) return false;
     if (itemFilter === 'duplicados' && !itemHasDupEan(i)) return false;
     if (itemFilter === 'sem_preco_venda' && !itemHasNoSellPrice(i)) return false;
     if (itemFilter === 'sem_unidade' && !itemHasNoUnit(i)) return false;
@@ -1065,26 +1070,19 @@ export function MobileNoteView({
   }
 
   function handleSaveDiscrepancy() {
-    const qtyNum = discrepancyMissingAll ? 0 : (parseFloat(discrepancyQty) || 0);
-    const updated = [...items];
-    updated[activeIdx] = {
-      ...updated[activeIdx],
-      discrepancy: {
-        type: discrepancyTab,
-        qty: qtyNum,
-        missingAll: discrepancyTab === 'falta' && discrepancyMissingAll,
-        obs: discrepancyObs.trim(),
-        disregarded: discrepancyDisregarded,
-      },
-    };
-    setNote({ ...note, items: updated });
+    const qtyNum = discrepancyTab === 'falta' && discrepancyMissingAll ? 0 : (parseFloat(discrepancyQty) || 0);
+    onDiscrepancyChange(activeIdx, {
+      type: discrepancyTab,
+      qty: qtyNum,
+      missingAll: discrepancyTab === 'falta' && discrepancyMissingAll,
+      obs: discrepancyObs.trim(),
+      disregarded: discrepancyDisregarded,
+    });
     setDiscrepancySheetOpen(false);
   }
 
   function handleClearDiscrepancy() {
-    const updated = [...items];
-    updated[activeIdx] = { ...updated[activeIdx], discrepancy: null };
-    setNote({ ...note, items: updated });
+    onDiscrepancyChange(activeIdx, null);
     setDiscrepancySheetOpen(false);
   }
 
@@ -1686,6 +1684,8 @@ export function MobileNoteView({
           const blockedByMissingDate = statusConfirm === 'revisao' && !note.receivedDate;
           const blockedByMissingPrice = statusConfirm === 'aprovada' && note.items.some((item: any, idx: number) => {
             if (!item.product_id) return false;
+            // Produto que não veio não precisa de preço, igual ao desktop.
+            if (item.discrepancy?.type === 'falta' && item.discrepancy.missingAll) return false;
             const price = sellPrices[idx] ?? item.product_price;
             return !(price > 0);
           });
@@ -1740,6 +1740,7 @@ export function MobileNoteView({
                       A nota vai para a situação <span className="text-[#f2f0e3] font-bold">{meta.label}</span>.
                       {statusConfirm === 'aprovada' && ' Essa ação não pode ser desfeita.'}
                     </p>
+                    {statusConfirm === 'aprovada' && pendingShortages > 0 && <PendingShortagesWarning count={pendingShortages} />}
                     <button
                       disabled={savingStatus}
                       onClick={async () => { await onChangeStatus(note.id, statusConfirm); setStatusConfirm(null); }}
@@ -2000,6 +2001,7 @@ export function MobileNoteView({
                         { id: 'todos', label: 'Todos', count: totalItems },
                         { id: 'sem_ean', label: 'Sem EAN', count: semEanCount },
                         { id: 'pendentes', label: 'Pendentes', count: pendentesCount },
+                        { id: 'faltas', label: 'Faltas a revisar', count: pendingShortages },
                         { id: 'duplicados', label: 'EAN duplicado', count: duplicadosCount },
                         { id: 'sem_preco_venda', label: 'Sem preço de venda', count: semPrecoVendaCount },
                         { id: 'sem_unidade', label: 'Sem unidade de medida', count: semUnidadeCount },
@@ -2093,9 +2095,9 @@ export function MobileNoteView({
                           {rowDiscrepancy && (
                             <span
                               title={rowDiscrepancy.type === 'falta'
-                                ? (rowDiscrepancy.missingAll ? 'Falta — produto não veio' : `Falta ${rowDiscrepancy.qty} registrada`)
+                                ? `${rowDiscrepancy.missingAll ? 'Falta — produto não veio' : `Falta ${rowDiscrepancy.qty}`}, ${isPendingShortage(rowDiscrepancy) ? 'a revisar' : 'confirmada'}`
                                 : `Sobra ${rowDiscrepancy.qty} registrada`}
-                              className={rowDiscrepancy.type === 'falta' ? 'text-[#f87171]' : 'text-emerald-400'}
+                              className={isPendingShortage(rowDiscrepancy) ? 'text-amber-300' : rowDiscrepancy.type === 'falta' ? 'text-[#f87171]' : 'text-emerald-400'}
                             >
                               {rowDiscrepancy.type === 'falta' ? <ArrowDown size={12} /> : <ArrowUp size={12} />}
                             </span>
@@ -2491,16 +2493,17 @@ export function MobileNoteView({
                 <>
                   <SectionLabel>Divergência</SectionLabel>
                   <div className="mx-4 mb-3 bg-[#1c1c16] rounded-2xl border border-white/[0.07] p-4">
-                    {activeDiscrepancy ? (
+                    {activeDiscrepancy ? (<>
                       <div className="flex items-center justify-between gap-3">
                         <span className={cn(
                           'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-black',
-                          activeDiscrepancy.type === 'falta' ? 'bg-[#D81E1E]/10 text-[#f87171]' : 'bg-emerald-500/10 text-emerald-400'
+                          isPendingShortage(activeDiscrepancy) ? 'bg-amber-400/[0.14] text-amber-300' : activeDiscrepancy.type === 'falta' ? 'bg-[#D81E1E]/10 text-[#f87171]' : 'bg-emerald-500/10 text-emerald-400'
                         )}>
                           {activeDiscrepancy.type === 'falta' ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
                           {activeDiscrepancy.type === 'falta'
                             ? (activeDiscrepancy.missingAll ? 'Falta — não veio' : `Falta ${activeDiscrepancy.qty}`)
                             : `Sobra ${activeDiscrepancy.qty}`}
+                          {activeDiscrepancy.type === 'falta' && (isPendingShortage(activeDiscrepancy) ? ' · a revisar' : ' · confirmada')}
                         </span>
                         <button
                           onClick={openDiscrepancySheet}
@@ -2509,7 +2512,25 @@ export function MobileNoteView({
                           Editar
                         </button>
                       </div>
-                    ) : (
+                      {activeDiscrepancy.type === 'falta' && (
+                        <div className="flex gap-2 mt-3">
+                          <button
+                            onClick={() => onDiscrepancyChange(activeIdx, null)}
+                            className="flex-1 py-2.5 rounded-xl text-xs font-black bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 active:scale-[0.97] transition-transform"
+                          >
+                            Item encontrado
+                          </button>
+                          {isPendingShortage(activeDiscrepancy) && (
+                            <button
+                              onClick={() => onDiscrepancyChange(activeIdx, { ...activeDiscrepancy, disregarded: true })}
+                              className="flex-1 py-2.5 rounded-xl text-xs font-black bg-[#D81E1E]/15 border border-[#D81E1E]/30 text-[#f87171] active:scale-[0.97] transition-transform"
+                            >
+                              Confirmar falta
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>) : (
                       <button onClick={openDiscrepancySheet} className="w-full flex items-center gap-3 text-left">
                         <div className="w-9 h-9 rounded-xl bg-[#D81E1E]/10 border border-[#D81E1E]/20 flex items-center justify-center shrink-0 text-[#f87171]">
                           <AlertTriangle size={16} />
@@ -2873,7 +2894,34 @@ export function MobileNoteView({
                       </div>
                     )}
 
-                    <div className={cn(
+                    {discrepancyTab === 'falta' && (
+                      <div className="mb-3.5">
+                        <div className="flex gap-2">
+                          {([[false, 'A revisar'], [true, 'Confirmada']] as const).map(([value, label]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              aria-pressed={discrepancyDisregarded === value}
+                              onClick={() => setDiscrepancyDisregarded(value)}
+                              className={cn(
+                                'flex-1 py-2.5 rounded-xl text-xs font-black border transition-colors',
+                                discrepancyDisregarded !== value ? 'bg-white/[0.04] text-white/45 border-white/[0.09]'
+                                  : value ? 'bg-[#D81E1E]/15 text-[#f87171] border-[#D81E1E]/30' : 'bg-amber-400/[0.14] text-amber-300 border-amber-400/35'
+                              )}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[11px] font-semibold leading-[1.45] text-white/45 mt-1.5">
+                          {discrepancyDisregarded
+                            ? 'Abate a quantidade que faltou do valor total e do markup da nota.'
+                            : 'Fica na lista de faltas a revisar. O valor da nota não muda.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {discrepancyTab === 'sobra' && <div className={cn(
                       'rounded-2xl border-[1.5px] border-dashed px-4 py-3.5 mb-3.5 transition-colors',
                       discrepancyDisregarded ? 'border-amber-400/35 bg-amber-400/[0.08]' : 'border-white/[0.1] bg-white/[0.02]'
                     )}>
@@ -2893,7 +2941,7 @@ export function MobileNoteView({
                       <p className="text-[11px] font-semibold leading-[1.45] text-amber-300/75 mt-1.5">
                         Ajusta o valor: subtrai (Falta) ou soma (Sobra) o preço unitário × quantidade divergente do Valor Total e do Markup da nota.
                       </p>
-                    </div>
+                    </div>}
 
                     <div>
                       <label className="block text-[9px] font-extrabold uppercase tracking-wide text-white/35 mb-1.5">Observações</label>
@@ -2911,12 +2959,13 @@ export function MobileNoteView({
                         onClick={handleClearDiscrepancy}
                         className="flex-1 py-3 rounded-xl bg-white/[0.06] border border-white/[0.08] text-sm font-bold text-white/45 active:bg-white/10 transition-colors"
                       >
-                        Limpar
+                        {discrepancyTab === 'falta' && getDiscrepancy(activeIdx)?.type === 'falta' ? 'Item encontrado' : 'Limpar'}
                       </button>
                       <button
                         onClick={handleSaveDiscrepancy}
+                        disabled={discrepancyTab === 'falta' && !discrepancyMissingAll && !(parseFloat(discrepancyQty) > 0)}
                         className={cn(
-                          'flex-1 py-3 rounded-xl text-sm font-black text-white transition-all active:scale-[0.97]',
+                          'disabled:opacity-40 flex-1 py-3 rounded-xl text-sm font-black text-white transition-all active:scale-[0.97]',
                           discrepancyTab === 'falta' ? 'bg-[#D81E1E]' : 'bg-emerald-500'
                         )}
                       >

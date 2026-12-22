@@ -15,7 +15,11 @@ import { ProductBulkTable } from '@/components/inventory/ProductBulkTable';
 import { RequestCenter } from '@/components/requests/RequestCenter';
 import { TaskRequestDetailModal } from '@/components/requests/TaskRequestDetailModal';
 import { ProductAlterationModal } from '@/components/requests/ProductAlterationModal';
-import { LogisticsCenter, ReviewNote, getNoteStatus, STATUS_META, StatusIcon, noteHasUnpricedLinkedItems, type NoteStatus } from '@/components/requests/LogisticsCenter';
+import {
+  CLEARED_DISCREPANCY, holdForCompany, isPendingShortage, mergeHeld, planHeldStock, readDiscrepancy,
+  stampDiscrepancy, withheldShare, type NoteDiscrepancy, type StockHeld,
+} from '@/lib/noteShortage';
+import { LogisticsCenter, ReviewNote, getNoteStatus, STATUS_META, StatusIcon, PendingShortagesWarning, noteHasUnpricedLinkedItems, type NoteStatus } from '@/components/requests/LogisticsCenter';
 import { ReceivedDateField } from '@/components/requests/ReceivedDateField';
 import { QuickEditItemModal, observationReasonLabel } from '@/components/requests/QuickEditItemModal';
 import { LabelPrintModal, TEMPLATE_LABELS, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
@@ -774,7 +778,7 @@ export default function Page() {
   const [estoqueCustomCols, setEstoqueCustomCols] = useState<string[]>([]);
 
   // discrepancy modal
-  type DiscrepancyData = { type: 'falta' | 'sobra'; qty: number; missingAll: boolean; obs: string; disregarded?: boolean } | null;
+  type DiscrepancyData = NoteDiscrepancy | null;
   const [viewingNoteDiscrepancies, setViewingNoteDiscrepancies] = useState<DiscrepancyData[]>([]);
   const [discrepancyModalIdx, setDiscrepancyModalIdx] = useState<number | null>(null);
   const [discrepancyTab, setDiscrepancyTab] = useState<'falta' | 'sobra'>('falta');
@@ -928,6 +932,11 @@ export default function Page() {
   // `null ?? item.discrepancy` resolve pro item.discrepancy porque null é nullish — fazendo o
   // "Limpar" do modal de Divergência parecer não fazer nada (a linha volta a mostrar a
   // divergência antiga porque a leitura ignora o `null` explícito).
+  const shortageHistory = (d: NoteDiscrepancy): string => {
+    const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+    const line = (verb: string, who?: string | null, iso?: string | null) => `${verb}${who ? ` por ${who}` : ''} em ${when(iso)}`;
+    return [d.at && line('Marcada', d.by, d.at), d.confirmedAt && line('Confirmada', d.confirmedBy, d.confirmedAt)].filter(Boolean).join(' · ');
+  };
   const getItemDiscrepancy = (idx: number, item: any): DiscrepancyData =>
     idx < viewingNoteDiscrepancies.length ? viewingNoteDiscrepancies[idx] : ((item?.discrepancy as DiscrepancyData) ?? null);
   // Progresso das 3 etapas do controle logístico "OK"/"Revisão" de um item: 1) cadastrado
@@ -2082,7 +2091,7 @@ export default function Page() {
         flags: r.flags ?? [],
         sent_by_name: r.sent_by_name,
         sent_at: r.sent_at,
-        discrepancy: r.discrepancy ?? it.discrepancy ?? null,
+        discrepancy: readDiscrepancy(r.discrepancy, it.discrepancy),
       };
     });
   };
@@ -2106,6 +2115,7 @@ export default function Page() {
     companyId: n.company_id ?? null,
     stockAppliedAt: n.stock_applied_at ?? null,
     stockAppliedCompanies: n.stock_applied_companies ?? [],
+    stockHeld: n.stock_held,
     lockedById: n.locked_by_id ?? null,
     lockedByName: n.locked_by_name ?? null,
     lockedAt: n.locked_at ?? null,
@@ -2486,20 +2496,35 @@ export default function Page() {
     const hasExtraWork = extraCompanyIds.some((cid) =>
       distributionCandidates.some((item: any) => (Number(item.distribuicaoByCompany?.[cid]) || 0) > 0)
     );
-    if (priceCandidates.length === 0 && !hasExtraWork) return;
-
     // As travas "já somei o estoque" vêm do banco, não só da nota em memória: com o salvamento
     // automático a nota aprovada é regravada a cada edição, e o estado em tela pode ainda não ter
     // recebido o stock_applied_at gravado pela aprovação — somar de novo duplicaria o estoque.
-    const { data: guardRow } = await supabase
-      .from('review_notes')
-      .select('stock_applied_at, stock_applied_companies')
-      .eq('id', note.id)
-      .maybeSingle();
+    const readGuard = (cols: string) => supabase.from('review_notes').select(cols).eq('id', note.id).maybeSingle();
+    let guardRes: { data: any; error: any } = await readGuard('stock_applied_at, stock_applied_companies, stock_held');
+    // Sem a coluna stock_held (add_review_notes_stock_held.sql não rodado) não há onde anotar o que
+    // faltou, então a falta parcial continua lançando a quantidade cheia, como antes.
+    if (guardRes.error?.code === '42703') guardRes = await readGuard('stock_applied_at, stock_applied_companies');
+    if (guardRes.error) throw guardRes.error;
+    const guardRow = guardRes.data;
     note = {
       ...note,
       stockAppliedAt: note.stockAppliedAt || guardRow?.stock_applied_at || null,
       stockAppliedCompanies: Array.from(new Set([...(note.stockAppliedCompanies || []), ...((guardRow?.stock_applied_companies as string[] | null) || [])])),
+    };
+
+    // Estoque segurado: vale para notas cuja primeira aprovação já acontece com este controle.
+    let held: StockHeld | null = guardRow?.stock_held ?? null;
+    if (guardRow && guardRow.stock_held === null && !note.stockAppliedAt && !note.stockAppliedCompanies?.length) {
+      held = {};
+      const { error } = await supabase.from('review_notes').update({ stock_held: held }).eq('id', note.id);
+      if (error) throw error;
+    }
+    if (priceCandidates.length === 0 && !hasExtraWork) return;
+    // Mesmo produto em mais de uma linha: soma tudo, senão a última linha gravada apagaria as outras.
+    const sumByProduct = (items: any[], qtyOf: (item: any) => number): Record<string, number> => {
+      const out: Record<string, number> = {};
+      items.forEach(item => { out[item.product_id] = (out[item.product_id] || 0) + qtyOf(item); });
+      return out;
     };
 
     // IPI / ICMS ST importados do XML (colunas de Acréscimo `fiscal`, guardadas no 1º item) —
@@ -2511,6 +2536,11 @@ export default function Page() {
     const companyId = note.companyId || null;
     const alreadyAppliedStock = !!note.stockAppliedAt;
     const productIds = Array.from(new Set(priceCandidates.map((item: any) => item.product_id)));
+    // Decisão 2-C do plano de Distribuição: a dona só fica com o que sobrou depois de distribuído —
+    // só vale para aprovações novas, já que notas já aprovadas nunca reexecutam esta soma (guardadas
+    // por alreadyAppliedStock). O que faltou fica segurado (lib/noteShortage.ts).
+    const ownerQty = (item: any): number => alreadyAppliedStock ? 0
+      : Math.max(0, (parseFloat(item.qty) || 0) - itemDistribTotal(item)) - (held && companyId ? withheldShare(item, companyId, companyId) : 0);
 
     if (companyId && priceCandidates.length > 0) {
       const { data: currentStockRows } = await supabase
@@ -2521,17 +2551,15 @@ export default function Page() {
       const stockByProduct: Record<string, { count: number; price_received_date: string | null }> = {};
       (currentStockRows || []).forEach((r: any) => { stockByProduct[r.product_id] = r; });
 
-      const stockUpserts = priceCandidates
+      const stockItems = priceCandidates
         .filter((item: any) => {
           const existingDate = stockByProduct[item.product_id]?.price_received_date || null;
           return !(noteReceivedDate && existingDate && existingDate > noteReceivedDate);
-        })
+        });
+      const stockQty = sumByProduct(stockItems, ownerQty);
+      const stockUpserts = stockItems
         .map((item: any) => {
-          // Decisão 2-C do plano de Distribuição: a dona só fica com o que sobrou depois de
-          // distribuído — só vale para aprovações novas, já que notas já aprovadas nunca
-          // reexecutam esta soma (guardadas por alreadyAppliedStock).
-          const qty = alreadyAppliedStock ? 0 : Math.max(0, (parseFloat(item.qty) || 0) - itemDistribTotal(item));
-          const nextCount = (stockByProduct[item.product_id]?.count || 0) + qty;
+          const nextCount = (stockByProduct[item.product_id]?.count || 0) + stockQty[item.product_id];
           return supabase.from('product_company_stock').upsert({
             product_id: item.product_id,
             company_id: companyId,
@@ -2553,14 +2581,15 @@ export default function Page() {
         const { data: currentProducts } = await supabase.from('products').select('id, price_received_date, count').in('id', productIds);
         const productMeta: Record<string, { price_received_date: string | null; count: number }> = {};
         (currentProducts || []).forEach((p: any) => { productMeta[p.id] = p; });
-        const productUpdates = priceCandidates
+        const productItems = priceCandidates
           .filter((item: any) => {
             const existingDate = productMeta[item.product_id]?.price_received_date || null;
             return !(noteReceivedDate && existingDate && existingDate > noteReceivedDate);
-          })
+          });
+        const productQty = sumByProduct(productItems, ownerQty);
+        const productUpdates = productItems
           .map((item: any) => {
-            const qty = alreadyAppliedStock ? 0 : Math.max(0, (parseFloat(item.qty) || 0) - itemDistribTotal(item));
-            const nextCount = (productMeta[item.product_id]?.count || 0) + qty;
+            const nextCount = (productMeta[item.product_id]?.count || 0) + productQty[item.product_id];
             const payload: any = { price: item.product_price, count: nextCount, is_low: nextCount < 5 };
             if (noteReceivedDate) payload.price_received_date = noteReceivedDate;
             return supabase.from('products').update(payload).eq('id', item.product_id);
@@ -2570,7 +2599,8 @@ export default function Page() {
 
       if (!alreadyAppliedStock) {
         const appliedAt = new Date().toISOString();
-        await supabase.from('review_notes').update({ stock_applied_at: appliedAt }).eq('id', note.id);
+        if (held) held = holdForCompany(held, note.items || [], companyId, companyId);
+        await supabase.from('review_notes').update({ stock_applied_at: appliedAt, ...(held ? { stock_held: held } : {}) }).eq('id', note.id);
         setReviewNotes(prev => prev.map(n => n.id === note.id ? { ...n, stockAppliedAt: appliedAt } : n));
         setViewingReviewNote(prev => (prev && prev.id === note.id) ? { ...prev, stockAppliedAt: appliedAt } : prev);
       }
@@ -2619,14 +2649,14 @@ export default function Page() {
           !!(noteReceivedDate && existingDate && existingDate > noteReceivedDate);
 
         const alreadyAppliedThisCompany = alreadyAppliedCompanies.has(extraCompanyId);
+        const extraQty = sumByProduct(extraCandidates, item => alreadyAppliedThisCompany ? 0 : (Number(item.distribuicaoByCompany?.[extraCompanyId]) || 0));
         const extraUpserts = extraCandidates
           .map((item: any) => {
             const existing = extraStockByProduct[item.product_id];
-            const qty = alreadyAppliedThisCompany ? 0 : (Number(item.distribuicaoByCompany?.[extraCompanyId]) || 0);
             const payload: any = {
               product_id: item.product_id,
               company_id: extraCompanyId,
-              count: (existing?.count || 0) + qty,
+              count: (existing?.count || 0) + extraQty[item.product_id],
               updated_at: new Date().toISOString(),
             };
             // Custo por loja também propaga pra quem recebeu via distribuição — mesmo valor
@@ -2655,11 +2685,14 @@ export default function Page() {
             return supabase.from('product_company_stock').upsert(payload, { onConflict: 'product_id,company_id' });
           });
         if (extraUpserts.length > 0) await Promise.all(extraUpserts);
-        if (!alreadyAppliedThisCompany) newlyAppliedCompanies.push(extraCompanyId);
+        if (!alreadyAppliedThisCompany) {
+          newlyAppliedCompanies.push(extraCompanyId);
+          if (held) held = holdForCompany(held, note.items || [], extraCompanyId, companyId);
+        }
       }
       if (newlyAppliedCompanies.length > 0) {
         const nextStockAppliedCompanies = Array.from(new Set([...(note.stockAppliedCompanies || []), ...newlyAppliedCompanies]));
-        await supabase.from('review_notes').update({ stock_applied_companies: nextStockAppliedCompanies }).eq('id', note.id);
+        await supabase.from('review_notes').update({ stock_applied_companies: nextStockAppliedCompanies, ...(held ? { stock_held: held } : {}) }).eq('id', note.id);
         setReviewNotes(prev => prev.map(n => n.id === note.id ? { ...n, stockAppliedCompanies: nextStockAppliedCompanies } : n));
         setViewingReviewNote(prev => (prev && prev.id === note.id) ? { ...prev, stockAppliedCompanies: nextStockAppliedCompanies } : prev);
       }
@@ -2692,10 +2725,57 @@ export default function Page() {
     }
   }, [colaboradorId, colaboradorNome]);
 
-  const applyNoteToCompanyStock = useCallback(async (note: ReviewNote, collab = false) => {
-    if (!collab) return applyNoteToCompanyStockNow(note);
-    return withNoteMutex(note.id, () => applyNoteToCompanyStockNow(note));
-  }, [applyNoteToCompanyStockNow, withNoteMutex]);
+  // Lança no estoque o que estava segurado por falta e já foi encontrado (ou retira de novo, se a
+  // falta voltou). Lê tudo do banco: as faltas podem ter sido mudadas por outra pessoa.
+  const settleHeldStock = useCallback(async (noteId: string): Promise<number> => {
+    const fresh = await fetchNoteFresh(noteId);
+    let held = fresh?.note.stockHeld;
+    if (!fresh || !held) return 0;
+    let moved = 0;
+    for (const [companyId, move] of Object.entries(planHeldStock(fresh.note.items, held))) {
+      const productIds = Object.keys(move.byProduct);
+      const { data: rows, error: readError } = await supabase.from('product_company_stock')
+        .select('product_id, count').eq('company_id', companyId).in('product_id', productIds);
+      if (readError) throw readError;
+      const countOf = new Map<string, number>((rows || []).map((r: any) => [String(r.product_id), Number(r.count) || 0]));
+      // Anota antes de lançar: se a página cair no meio, o estoque não é somado duas vezes.
+      const before: StockHeld = held;
+      held = mergeHeld(before, move.held);
+      const { error: heldError } = await supabase.from('review_notes').update({ stock_held: held }).eq('id', noteId);
+      if (heldError) throw heldError;
+      const now = new Date().toISOString();
+      const { error: stockError } = await supabase.from('product_company_stock').upsert(
+        productIds.map(id => ({ product_id: id, company_id: companyId, count: (countOf.get(id) ?? 0) + move.byProduct[id], updated_at: now })),
+        { onConflict: 'product_id,company_id' });
+      if (stockError) {
+        await supabase.from('review_notes').update({ stock_held: before }).eq('id', noteId);
+        throw stockError;
+      }
+      if (companyId === primaryCompanyId) {
+        const { data: current, error } = await supabase.from('products').select('id, count').in('id', productIds);
+        if (error) throw error;
+        const results = await Promise.all((current || []).map((p: any) => {
+          const count = (Number(p.count) || 0) + move.byProduct[p.id];
+          return supabase.from('products').update({ count, is_low: count < 5 }).eq('id', p.id);
+        }));
+        const failed = results.find(r => r.error);
+        if (failed?.error) throw failed.error;
+      }
+      moved += Object.values(move.byProduct).reduce((sum, q) => sum + q, 0);
+    }
+    if (moved !== 0) fetchProducts();
+    return moved;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [primaryCompanyId]);
+
+  /** Devolve quantas unidades seguradas por falta foram lançadas (negativo = retiradas). */
+  const applyNoteToCompanyStock = useCallback(async (note: ReviewNote, collab = false): Promise<number> => {
+    const run = async () => {
+      await applyNoteToCompanyStockNow(note);
+      return settleHeldStock(note.id);
+    };
+    return collab ? withNoteMutex(note.id, run) : run();
+  }, [applyNoteToCompanyStockNow, settleHeldStock, withNoteMutex]);
 
   useEffect(() => {
     fetchManufacturers();
@@ -2722,6 +2802,40 @@ export default function Page() {
       setNotification({ type: 'error', message: err?.message || 'Erro ao salvar o item.' }));
   };
 
+  // Registra, confirma ou limpa (null) a falta/sobra de um item — tabela, aba Recebimento e celular.
+  const setItemDiscrepancy = (idx: number, value: DiscrepancyData) => {
+    const note = viewingReviewNote;
+    const item = note?.items[idx];
+    if (!note || !item) return;
+    const next = value ? stampDiscrepancy(getItemDiscrepancy(idx, item), value, colaboradorNome) : null;
+    setViewingNoteDiscrepancies(prev => {
+      const updated = [...prev];
+      while (updated.length <= idx) updated.push(null);
+      updated[idx] = next;
+      return updated;
+    });
+    const patch = (items: any[]) => items.map((it, i) => (i === idx ? { ...it, discrepancy: next } : it));
+    setViewingReviewNote(prev => (prev && prev.id === note.id ? { ...prev, items: patch(prev.items) } : prev));
+    // Nota ainda não gravada: a falta vai junto na primeira gravação.
+    if (!reviewNotes.some(n => n.id === note.id) && !noteSyncRef.current.has(note.id)) return;
+    setReviewNotes(prev => prev.map(n => (n.id === note.id ? { ...n, items: patch(n.items) } : n)));
+    const saved = upsertNoteItemStates(note.id, [{ item_idx: idx, discrepancy: next ?? CLEARED_DISCREPANCY }]);
+    saved.catch(() => {}); // o erro é mostrado por `run`, abaixo
+    // Nota já aprovada: acerta o estoque que estava segurado, na mesma fila das gravações da nota.
+    const run = notePersistQueueRef.current.then(async () => {
+      await saved;
+      if (getNoteStatus(note) !== 'aprovada') return;
+      const fresh = await fetchNoteFresh(note.id);
+      if (!fresh?.note.stockHeld || getNoteStatus(fresh.note) !== 'aprovada') return;
+      const moved = await applyNoteToCompanyStock(fresh.note, fresh.rev !== null);
+      if (moved !== 0) {
+        setNotification({ type: 'success', message: moved > 0 ? `${moved} un. lançadas no estoque.` : `${-moved} un. retiradas do estoque.` });
+      }
+    });
+    notePersistQueueRef.current = run.catch(() => {});
+    run.catch((err: any) => setNotification({ type: 'error', message: err?.message || 'Erro ao salvar a falta/sobra.' }));
+  };
+
   // Realtime: mudanças feitas por outro usuário na nota aberta chegam aqui e atualizam a tela.
   const viewingNoteId = viewingReviewNote?.id ?? null;
   useEffect(() => {
@@ -2745,11 +2859,11 @@ export default function Page() {
             flags: row.flags ?? [],
             sent_by_name: row.sent_by_name,
             sent_at: row.sent_at,
-            discrepancy: row.discrepancy ?? null,
+            discrepancy: readDiscrepancy(row.discrepancy),
           };
           return { ...prev, items };
         });
-        setViewingNoteDiscrepancies(prev => (idx < prev.length ? prev.map((d, i) => (i === idx ? (row.discrepancy ?? null) : d)) : prev));
+        setViewingNoteDiscrepancies(prev => (idx < prev.length ? prev.map((d, i) => (i === idx ? readDiscrepancy(row.discrepancy) : d)) : prev));
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
@@ -13064,7 +13178,10 @@ export default function Page() {
                   { label: 'Qtd.', align: 'center' },
                   { label: 'Preço Custo', align: 'right' },
                   { label: 'Valor Total', align: 'right' },
+                  { label: 'Situação da falta', align: 'left' },
+                  { label: 'Revisão', align: 'left' },
                 ];
+                const pendingFaltas = faltaRows.filter(({ d }) => isPendingShortage(d)).length;
                 const tdP: React.CSSProperties = { padding: '0 10px', height: '34px', borderBottom: '1px solid var(--rn-grid)', borderRight: '1px solid var(--rn-grid)', whiteSpace: 'nowrap' };
                 const tdLast: React.CSSProperties = { ...tdP, borderRight: 'none' };
                 return (
@@ -13157,9 +13274,12 @@ export default function Page() {
                             <AlertTriangle size={12} className="text-red-500 dark:text-red-400" />
                             Produtos com falta
                             <span className="bg-red-500/10 text-red-500 dark:text-red-400 text-[9.5px] font-black px-1.5 py-px rounded-full tracking-normal">{faltaRows.length}</span>
+                            {pendingFaltas > 0 && (
+                              <span className="bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9.5px] font-black px-1.5 py-px rounded-full tracking-normal">{pendingFaltas} a revisar</span>
+                            )}
                           </div>
                           <div className="-mx-4 overflow-x-auto border-t border-[var(--rn-grid)]">
-                            <table className="w-full min-w-[1000px]" style={{ borderCollapse: 'collapse' }}>
+                            <table className="w-full min-w-[1320px]" style={{ borderCollapse: 'collapse' }}>
                               <thead>
                                 <tr>
                                   {faltaCols.map((c, i) => (
@@ -13205,7 +13325,34 @@ export default function Page() {
                                         ) : null}
                                       </td>
                                       <td style={{ ...tdP, textAlign: 'right', color: 'var(--rn-text)' }}>{adjCost > 0 ? `R$ ${adjCost.toFixed(2)}` : '-'}</td>
-                                      <td style={{ ...tdLast, textAlign: 'right', color: 'var(--rn-text)' }} className="font-black">{total > 0 ? `R$ ${total.toFixed(2)}` : '-'}</td>
+                                      <td style={{ ...tdP, textAlign: 'right', color: 'var(--rn-text)' }} className="font-black">{total > 0 ? `R$ ${total.toFixed(2)}` : '-'}</td>
+                                      <td style={tdP} title={[d && shortageHistory(d), d?.obs].filter(Boolean).join('\n') || undefined}>
+                                        <span className={cn(
+                                          'text-[10px] font-black px-1.5 py-0.5 rounded-full',
+                                          isPendingShortage(d) ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-red-500/10 text-red-500 dark:text-red-400',
+                                        )}>
+                                          {isPendingShortage(d) ? 'A revisar' : 'Confirmada'}
+                                        </span>
+                                        {d?.by && <span className="ml-1.5 text-[11px]" style={{ color: 'var(--rn-text-muted)' }}>{d.by}</span>}
+                                      </td>
+                                      <td style={tdLast}>
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            onClick={() => setItemDiscrepancy(idx, null)}
+                                            className="h-6 px-2 text-[10.5px] font-extrabold border border-emerald-600/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 active:scale-[0.97] transition-all"
+                                          >
+                                            Item encontrado
+                                          </button>
+                                          {d && isPendingShortage(d) && (
+                                            <button
+                                              onClick={() => setItemDiscrepancy(idx, { ...d, disregarded: true })}
+                                              className="h-6 px-2 text-[10.5px] font-extrabold border border-red-500/35 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 active:scale-[0.97] transition-all"
+                                            >
+                                              Confirmar falta
+                                            </button>
+                                          )}
+                                        </div>
+                                      </td>
                                     </tr>
                                   );
                                 })}
@@ -14065,13 +14212,15 @@ export default function Page() {
                                     title={
                                       d
                                         ? (d.type === 'falta'
-                                            ? (d.missingAll ? 'Falta — não veio (clique para editar)' : `Falta ${d.qty} (clique para editar)`)
+                                            ? `${d.missingAll ? 'Falta — não veio' : `Falta ${d.qty}`}, ${isPendingShortage(d) ? 'a revisar' : 'confirmada'} (clique para editar)`
                                             : `Sobra ${d.qty} (clique para editar)`)
                                         : 'Registrar Falta/Sobra'
                                     }
                                     className={cn(
                                       "flex items-center justify-center w-5 h-5 rounded-full border-[1.5px] transition-colors shrink-0",
-                                      d?.type === 'falta'
+                                      isPendingShortage(d)
+                                        ? "text-amber-700 dark:text-amber-300 border-amber-500/60 border-dashed bg-amber-500/15 hover:bg-amber-500/25"
+                                        : d?.type === 'falta'
                                         ? "text-red-500 dark:text-red-400 border-red-500/40 bg-red-500/10 hover:bg-red-500/20"
                                         : d?.type === 'sobra'
                                           ? "text-emerald-600 dark:text-emerald-400 border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20"
@@ -15740,31 +15889,25 @@ export default function Page() {
                   const item = viewingReviewNote.items[discrepancyModalIdx];
                   const isFalta = discrepancyTab === 'falta';
                   const accentCls = isFalta ? 'text-red-500 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400';
+                  const saved = getItemDiscrepancy(discrepancyModalIdx, item);
+                  const editingFalta = isFalta && saved?.type === 'falta';
+                  const missingQty = isFalta && !discrepancyMissingAll && !(parseFloat(discrepancyQty) > 0);
                   const accentRing = isFalta ? 'focus:ring-red-400/40' : 'focus:ring-emerald-400/40';
 
                   const handleSaveDiscrepancy = () => {
-                    const qty = discrepancyMissingAll ? 0 : (parseFloat(discrepancyQty) || 0);
-                    const updated = [...viewingNoteDiscrepancies];
-                    // Ensure array is long enough
-                    while (updated.length <= discrepancyModalIdx) updated.push(null);
-                    updated[discrepancyModalIdx] = {
+                    const qty = isFalta && discrepancyMissingAll ? 0 : (parseFloat(discrepancyQty) || 0);
+                    setItemDiscrepancy(discrepancyModalIdx, {
                       type: discrepancyTab,
                       qty,
                       missingAll: isFalta && discrepancyMissingAll,
                       obs: discrepancyObs.trim(),
                       disregarded: discrepancyDisregarded,
-                    };
-                    setViewingNoteDiscrepancies(updated);
-                    updateItemState(discrepancyModalIdx, { discrepancy: updated[discrepancyModalIdx] });
+                    });
                     setDiscrepancyModalIdx(null);
                   };
 
                   const handleClearDiscrepancy = () => {
-                    const updated = [...viewingNoteDiscrepancies];
-                    while (updated.length <= discrepancyModalIdx) updated.push(null);
-                    updated[discrepancyModalIdx] = null;
-                    setViewingNoteDiscrepancies(updated);
-                    updateItemState(discrepancyModalIdx, { discrepancy: null });
+                    setItemDiscrepancy(discrepancyModalIdx, null);
                     setDiscrepancyModalIdx(null);
                   };
 
@@ -15931,10 +16074,44 @@ export default function Page() {
                             )}
                           </AnimatePresence>
 
-                          {/* Confirmar divergência — agora só ajusta o VALOR (Valor Total/Markup da
+                          {isFalta && (
+                            <div>
+                              <span className="block text-[10px] font-extrabold uppercase tracking-wide text-black/45 dark:text-white/35 mb-1.5">Situação da falta</span>
+                              <div className="flex gap-2">
+                                {([[false, 'A revisar'], [true, 'Confirmada']] as const).map(([value, label]) => (
+                                  <button
+                                    key={label}
+                                    type="button"
+                                    aria-pressed={discrepancyDisregarded === value}
+                                    onClick={() => setDiscrepancyDisregarded(value)}
+                                    className={cn(
+                                      'flex-1 py-2.5 rounded-xl text-sm font-black border transition-colors',
+                                      discrepancyDisregarded !== value
+                                        ? 'bg-black/[0.04] dark:bg-white/[0.04] text-black/35 dark:text-white/35 border-black/[0.08] dark:border-white/[0.06] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]'
+                                        : value
+                                          ? 'bg-red-500/10 dark:bg-red-500/15 text-red-500 dark:text-red-400 border-red-500/30'
+                                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40',
+                                    )}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                              <p className="text-[11px] font-semibold leading-[1.45] text-black/50 dark:text-white/45 mt-1.5">
+                                {discrepancyDisregarded
+                                  ? 'Abate a quantidade que faltou do valor total e do markup da nota.'
+                                  : 'Fica na lista de faltas a revisar. O valor da nota não muda.'}
+                              </p>
+                              {editingFalta && saved?.at && (
+                                <p className="text-[11px] font-semibold text-black/40 dark:text-white/35 mt-1">{shortageHistory(saved)}</p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Confirmar divergência (sobra) — agora só ajusta o VALOR (Valor Total/Markup da
                               nota), não a quantidade. A quantidade exibida na coluna Qtd. já é
                               ajustada automaticamente ao salvar este registro, com ou sem este toggle. */}
-                          <div className={cn(
+                          {!isFalta && <div className={cn(
                             "rounded-2xl border-[1.5px] border-dashed px-4 py-3.5 transition-colors",
                             discrepancyDisregarded
                               ? "border-[#DDD000] dark:border-amber-400/30 bg-[#FFE500]/[0.14] dark:bg-amber-400/[0.07]"
@@ -15963,7 +16140,7 @@ export default function Page() {
                             <p className="text-[11px] font-semibold leading-[1.45] text-[#92400E]/85 dark:text-amber-300/75 mt-1.5">
                               Ajusta o valor: subtrai (Falta) ou soma (Sobra) o preço unitário × quantidade divergente do Valor Total e do Markup da nota.
                             </p>
-                          </div>
+                          </div>}
 
                           {/* Observations */}
                           <div>
@@ -15987,12 +16164,14 @@ export default function Page() {
                             className="flex-1 py-3 rounded-xl bg-black/[0.08] dark:bg-white/[0.04] border border-black/[0.14] dark:border-white/[0.07] text-sm font-bold text-black/55 dark:text-white/45 hover:bg-black/[0.13] dark:hover:bg-white/[0.08] hover:text-black/70 dark:hover:text-white/65 transition-all active:scale-[0.97]"
                             style={{ transition: 'all 150ms cubic-bezier(0.23,1,0.32,1)' }}
                           >
-                            Limpar
+                            {editingFalta ? 'Item encontrado' : 'Limpar'}
                           </button>
                           <button
                             onClick={handleSaveDiscrepancy}
+                            disabled={missingQty}
+                            title={missingQty ? 'Informe a quantidade que faltou' : undefined}
                             className={cn(
-                              "flex-1 py-3 rounded-xl text-sm font-black text-white shadow-lg transition-all active:scale-[0.97]",
+                              "flex-1 disabled:opacity-40 disabled:pointer-events-none py-3 rounded-xl text-sm font-black text-white shadow-lg transition-all active:scale-[0.97]",
                               isFalta
                                 ? "bg-red-500 hover:bg-red-600 shadow-red-500/25"
                                 : "bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/25"
@@ -16621,6 +16800,9 @@ export default function Page() {
             ? viewingReviewNote.items.filter((item: any) => !!item.mother_draft).length
             : 0;
           const blockedByPendingMotherDraft = pendingMotherDraftCount > 0;
+          const pendingShortages = statusConfirmTarget === 'aprovada'
+            ? viewingReviewNote.items.filter((item: any, idx: number) => isPendingShortage(getItemDiscrepancy(idx, item))).length
+            : 0;
           return (
             <div className="fixed inset-0 z-[220] flex items-center justify-center p-4">
               <motion.div
@@ -16684,6 +16866,7 @@ export default function Page() {
                       A nota <b className="text-on-surface">{viewingReviewNote.supplierName || viewingReviewNote.fileName}</b> vai para a situação <b className="text-on-surface">{meta.label}</b>.
                       {statusConfirmTarget === 'aprovada' && ' Essa ação não pode ser desfeita.'}
                     </p>
+                    {pendingShortages > 0 && <PendingShortagesWarning count={pendingShortages} />}
                     <button
                       disabled={savingNoteStatus}
                       onClick={() => changeNoteStatus(viewingReviewNote.id, statusConfirmTarget)}
@@ -16953,6 +17136,7 @@ export default function Page() {
             savingNote={savingNote}
             autoSave={noteAutoSaveEnabled ? noteAutoSave : null}
             onRetryAutoSave={runNoteAutoSave}
+            onDiscrepancyChange={setItemDiscrepancy}
             onDelete={handleDeleteNote}
             onChangeStatus={changeNoteStatus}
             savingStatus={savingNoteStatus}

@@ -96,7 +96,7 @@ interface QuickEditItemModalProps {
   /** Grava o Preço Venda da nota no cadastro do produto. Ausente fora da visão da empresa dona. */
   onUpdateRegisteredPrice?: () => Promise<void>;
   /** Falta/sobra registrada no item (null = sem divergência). */
-  discrepancy: { type: 'falta' | 'sobra'; qty: number; missingAll: boolean } | null;
+  discrepancy: { type: 'falta' | 'sobra'; qty: number; missingAll: boolean; disregarded?: boolean } | null;
   /** Conferências do usuário: caixa (quantidades que vieram) e prateleira/estoque físico. */
   checkBox: boolean;
   checkShelf: boolean;
@@ -875,7 +875,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
                 </span>
                 {discrepancy?.type === 'falta' && (
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-red-500/[0.1] dark:bg-red-400/[0.12] border border-red-500/40 text-[11px] font-bold text-red-700 dark:text-red-400">
-                    Falta registrada: {discrepancy.missingAll ? 'produto não veio' : `${discrepancy.qty} un.`}
+                    {discrepancy.disregarded ? 'Falta confirmada' : 'Falta a revisar'}: {discrepancy.missingAll ? 'produto não veio' : `${discrepancy.qty} un.`}
                   </span>
                 )}
                 {discrepancy?.type === 'sobra' && (

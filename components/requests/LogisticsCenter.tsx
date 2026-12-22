@@ -41,6 +41,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '@/lib/utils';
 import { useCompanyScope, matchesCompanyId, matchesManifest } from '@/lib/company-scope';
 import { supabase } from '@/lib/supabase';
+import { countPendingShortages, type StockHeld } from '@/lib/noteShortage';
 import { AddSupplierModal, type EditingSupplier } from '@/components/suppliers/AddSupplierModal';
 import { SupplierDictionary } from '@/components/suppliers/SupplierDictionary';
 import { AddManufacturerModal, type Manufacturer } from '@/components/manufacturers/AddManufacturerModal';
@@ -73,6 +74,9 @@ export interface ReviewNote {
   // product_company_stock delas na aprovação — evita duplicar a quantidade de Distribuição
   // se a nota for resalva/reaprovada depois de já aprovada.
   stockAppliedCompanies?: string[];
+  // Estoque segurado por falta (lib/noteShortage.ts). null = aprovada antes deste controle;
+  // undefined = script add_review_notes_stock_held.sql ainda não rodado.
+  stockHeld?: StockHeld | null;
   lockedById?: string | null;
   lockedByName?: string | null;
   lockedAt?: string | null;
@@ -221,7 +225,28 @@ export const getNoteStatus = (note: ReviewNote): NoteStatus =>
 // Itens vinculados a um produto do cadastro (product_id preenchido) mas sem preço de venda —
 // usado para travar a aprovação da nota (ver CLAUDE.md / regra de negócio de preço só ao aprovar).
 export const noteHasUnpricedLinkedItems = (note: ReviewNote): boolean =>
-  (note.items || []).some((item: any) => item?.product_id && !(parseFloat(item?.product_price) > 0));
+  (note.items || []).some((item: any) => item?.product_id && !(parseFloat(item?.product_price) > 0)
+    // Produto que não veio não precisa de preço, igual à aprovação por dentro da nota.
+    && !(item.discrepancy?.type === 'falta' && item.discrepancy.missingAll));
+
+function PendingShortagesBadge({ count, className }: { count: number; className?: string }) {
+  if (count === 0) return null;
+  const label = count === 1 ? '1 falta a revisar' : `${count} faltas a revisar`;
+  return (
+    <span title={label} className={cn('self-start inline-flex items-center gap-1 rounded-full px-1.5 py-[3px] text-[9px] font-black border border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300 whitespace-nowrap', className)}>
+      <AlertTriangle size={10} />
+      {count}<span className="md:hidden">{count === 1 ? 'falta a revisar' : 'faltas a revisar'}</span>
+    </span>
+  );
+}
+
+export function PendingShortagesWarning({ count }: { count: number }) {
+  return (
+    <p className="mb-4 px-3 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-left text-xs font-semibold leading-relaxed text-amber-800 dark:text-amber-300">
+      {count === 1 ? 'Há 1 falta a revisar.' : `Há ${count} faltas a revisar.`} Dá para aprovar assim mesmo: {count === 1 ? 'ela continua' : 'elas continuam'} na lista de faltas a revisar.
+    </p>
+  );
+}
 
 export const STATUS_META: Record<NoteStatus, { label: string; fg: string; bg: string; border: string; desc: string }> = {
   registro:               { label: 'Registro',               fg: 'text-[#57534E] dark:text-[#D8D3C0]', bg: 'bg-[#1A1A0E]/[0.07] dark:bg-white/[0.08]',      border: 'border-[#1A1A0E]/15 dark:border-white/20',      desc: 'Itens ainda podem ser adicionados livremente.' },
@@ -434,6 +459,7 @@ export function LogisticsCenter({
   const [confirmApproveId, setConfirmApproveId]      = useState<string | null>(null);
   const [linkingNote, setLinkingNote]                = useState<ReviewNote | null>(null);
   const [noteSearch, setNoteSearch]                  = useState('');
+  const [onlyPendingShortages, setOnlyPendingShortages] = useState(false);
 
   // Header mobile solto (estilo WhatsApp/Inventory) — menu de ações rápidas
   const [showMobileMenu, setShowMobileMenu] = useState(false);
@@ -684,7 +710,9 @@ export function LogisticsCenter({
     }
   };
 
-  const periodSearchedNotes = filterNotesBySearch(filterNotesByPeriod(sectionNotesRaw));
+  // Faltas a revisar ignoram o período: a pendência pode estar em nota de outro mês.
+  const shortageNotes = sectionNotesRaw.filter(n => countPendingShortages(n.items) > 0);
+  const periodSearchedNotes = filterNotesBySearch(onlyPendingShortages ? shortageNotes : filterNotesByPeriod(sectionNotesRaw));
 
   const getColumnUniqueValues = (key: string): string[] => {
     const vals = new Set<string>();
@@ -698,6 +726,25 @@ export function LogisticsCenter({
   };
 
   const visibleNotes = activeSection === 'rascunhos' ? [] : applyColumnFilters(periodSearchedNotes);
+
+  const shortageFilterButton = (shortageNotes.length > 0 || onlyPendingShortages) && (
+    <button
+      onClick={() => setOnlyPendingShortages(v => !v)}
+      aria-pressed={onlyPendingShortages}
+      title="Mostra as notas com faltas a revisar de todos os períodos"
+      className={cn(
+        'h-9 md:h-7 self-start flex items-center gap-1.5 px-3 md:px-2.5 rounded-full md:rounded-none text-[10.5px] font-extrabold uppercase tracking-[0.05em] border whitespace-nowrap transition-all active:scale-[0.97]',
+        onlyPendingShortages
+          ? 'bg-amber-500 text-[#1A1A0E] border-amber-600'
+          : 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20',
+      )}
+    >
+      <AlertTriangle size={12} />
+      Faltas a revisar
+      <span className="font-black">{shortageNotes.length}</span>
+      {onlyPendingShortages && <X size={12} />}
+    </button>
+  );
 
   useEffect(() => {
     const tableScroll = tableScrollRef.current;
@@ -1055,6 +1102,8 @@ export function LogisticsCenter({
             )}
           </div>
 
+          {shortageFilterButton}
+
           {/* Contador — mesmo padrão da linha "Produtos cadastrados" do Inventory */}
           <div className="flex items-center justify-between pb-2.5 border-b border-[#1A1A0E]/[0.08] dark:border-white/[0.08]">
             <div className="flex items-center gap-2.5">
@@ -1112,6 +1161,7 @@ export function LogisticsCenter({
                     <span className="self-start max-w-full truncate bg-[#1A1A0E]/[0.05] dark:bg-white/[0.08] rounded-[6px] px-2 py-0.5 text-[11px] font-mono font-bold text-[#1A1A0E]/50 dark:text-white/50 tracking-[0.04em]">
                       {note.noteNumber || note.fileName}
                     </span>
+                    <PendingShortagesBadge count={countPendingShortages(note.items)} />
                   </div>
 
                   {/* Right — badge + botão aprovar */}
@@ -1968,6 +2018,8 @@ export function LogisticsCenter({
               Filtrar colunas
             </button>
 
+            {shortageFilterButton}
+
             {activeSection === 'notas' && (
               <>
                 <button
@@ -2129,6 +2181,7 @@ export function LogisticsCenter({
                             <StatusIcon status={status} size={11} />
                             {STATUS_SHORT_LABEL[status]}
                           </span>
+                          <PendingShortagesBadge count={countPendingShortages(note.items)} className="ml-1" />
                         </td>
 
                         {/* Destino */}
@@ -2805,6 +2858,7 @@ export function LogisticsCenter({
       <AnimatePresence>
         {confirmNote && (() => {
           const blockedByMissingPrice = noteHasUnpricedLinkedItems(confirmNote);
+          const pendingShortages = countPendingShortages(confirmNote.items);
           return (
           <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
             <motion.div
@@ -2855,6 +2909,8 @@ export function LogisticsCenter({
                   Essa ação não pode ser desfeita.
                 </p>
               </div>
+
+              {pendingShortages > 0 && <PendingShortagesWarning count={pendingShortages} />}
 
               {/* Botão confirmar */}
               <button
