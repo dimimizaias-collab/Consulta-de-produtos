@@ -88,6 +88,8 @@ interface QuickEditItemModalProps {
   userName: string | null;
   onObservationChange: (o: ItemObservation | null) => void;
   /** Desfaz a conversão de medida deste item (volta à unidade/quantidade da nota). */
+  // Item marcado como convertido na nota (cobre itens sem a quantidade original gravada).
+  measureConverted: boolean;
   onRevertConversion: () => void;
   /** Preço de venda hoje no cadastro do produto vinculado (null = sem produto vinculado). */
   registeredPrice: number | null;
@@ -320,7 +322,7 @@ export function QuickEditItemModal(props: QuickEditItemModalProps) {
   } = props;
 
   // Conversão: a unidade do fornecedor difere da da nota, ou o multiplicador não é 1.
-  const converted = Math.abs(multiplier - 1) > 0.001
+  const converted = props.measureConverted || Math.abs(multiplier - 1) > 0.001
     || (!!supplierUnit && supplierUnit.trim().toUpperCase() !== (noteUnit || '').trim().toUpperCase());
   const fmtMult = multiplier.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 

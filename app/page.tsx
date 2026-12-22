@@ -1002,6 +1002,8 @@ export default function Page() {
   const [noteLabelPicker, setNoteLabelPicker] = useState<Set<number> | null>(null);
   const [noteLabelSearch, setNoteLabelSearch] = useState('');
   const viewingReviewNoteId = viewingReviewNote?.id;
+  const viewingReviewNoteIdRef = useRef(viewingReviewNoteId);
+  useEffect(() => { viewingReviewNoteIdRef.current = viewingReviewNoteId; }, [viewingReviewNoteId]);
   useEffect(() => { setQuickEditIdx(null); quickEditBaseRef.current = null; }, [viewingReviewNoteId]);
   const [distribModalDraft, setDistribModalDraft] = useState<Record<string, string>>({});
   const [viewingNoteUnits, setViewingNoteUnits] = useState<string[]>([]);
@@ -4599,13 +4601,13 @@ export default function Page() {
     if (!viewingReviewNote) return;
     const item = viewingReviewNote.items[idx];
     const mult = Number(conv.multiplier);
-    const originalQty = item.original_qty ?? Math.round(item.qty / (item.multiplier || 1));
+    const originalQty = getNoteItemOriginalQty(idx);
     const newQty = originalQty * mult;
     // Mesmo tratamento de "Adicionar medida": divide o preço pelo multiplicador e reseta pra 1,
     // senão a célula de Preço Custo (ligada direto ao preço bruto) fica com o valor antigo na tela.
     const currentPrice = viewingNoteItemPrices[idx] ?? item.price ?? 0;
     const unitPrice = parseFloat((currentPrice / mult).toFixed(6));
-    ensureOriginalUnit(idx);
+    ensureOriginalUnit(idx, { qty: originalQty, price: currentPrice });
     const u = [...viewingNoteUnits]; u[idx] = conv.unit_name; setViewingNoteUnits(u);
     const p = [...viewingNoteItemPrices]; p[idx] = unitPrice; setViewingNoteItemPrices(p);
     const m = [...viewingNoteMultipliers]; m[idx] = 1; setViewingNoteMultipliers(m);
@@ -5060,9 +5062,9 @@ export default function Page() {
         });
         setProductsWithMeasureTranslation(prev => new Set(prev).add(String(item.product_id)));
       }
-      const originalQty = item.original_qty ?? Math.round(item.qty / (item.multiplier || 1));
+      const originalQty = getNoteItemOriginalQty(idx);
       const newQty = originalQty * mult;
-      ensureOriginalUnit(idx);
+      ensureOriginalUnit(idx, { qty: originalQty, price: viewingNoteItemPrices[idx] ?? item.price ?? 0 });
       const u = [...viewingNoteUnits]; u[idx] = unitName.trim() || item.unit || 'UN'; setViewingNoteUnits(u);
       // Divide unit price by multiplier and reset multiplier to 1 to avoid double-division in cost = price/multiplier
       const currentPrice = viewingNoteItemPrices[idx] ?? item.price ?? 0;
@@ -5525,13 +5527,35 @@ export default function Page() {
     return base;
   };
 
+  // Quantidade do item na nota, antes de qualquer conversão. Lê o que está em tela: em linha
+  // digitada à mão o item.qty só é sincronizado quando a nota é salva.
+  const getNoteItemOriginalQty = (idx: number): number => {
+    const item = viewingReviewNote!.items[idx];
+    if (item.original_qty != null) return item.original_qty;
+    const liveQty = Number(viewingNoteQtys[idx] ?? item.qty) || 0;
+    const liveMult = Number(viewingNoteMultipliers[idx] ?? item.multiplier) || 1;
+    return Math.round(liveQty / liveMult);
+  };
+
   // Medida original da nota — gravada no item na primeira conversão (tabela ou Cadastro
   // Rápido), senão a coluna Medida (que passa a mostrar a unidade convertida) apagaria ela.
-  const ensureOriginalUnit = (idx: number) => {
+  // `base`: quantidade e preço antes da conversão. Linha digitada/colada à mão não tem
+  // original_qty (só a importada tem); sem gravar aqui, a quantidade convertida passa a ser a
+  // única conhecida e não há como reverter. base_from_conversion marca que veio daqui.
+  const ensureOriginalUnit = (idx: number, base?: { qty: number; price: number }) => {
+    const liveUnit = viewingNoteUnits[idx];
     setViewingReviewNote(prev => {
-      if (!prev || prev.items[idx]?.original_unit) return prev;
+      const item = prev?.items[idx];
+      if (!prev || !item) return prev;
+      const needsUnit = !item.original_unit;
+      const needsBase = !!base && base.qty > 0 && item.original_qty == null;
+      if (!needsUnit && !needsBase) return prev;
       const items = [...prev.items];
-      items[idx] = { ...items[idx], original_unit: items[idx].unit || 'UN' };
+      items[idx] = {
+        ...item,
+        ...(needsUnit ? { original_unit: liveUnit || item.unit || 'UN' } : {}),
+        ...(needsBase ? { original_qty: base!.qty, original_price: base!.price, base_from_conversion: true } : {}),
+      };
       return { ...prev, items };
     });
   };
@@ -5543,7 +5567,7 @@ export default function Page() {
 
   const handleQuickEditMultiplier = (idx: number, mult: number) => {
     const base = getQuickEditBase(idx);
-    ensureOriginalUnit(idx);
+    ensureOriginalUnit(idx, { qty: base.origQty, price: base.notePrice });
     setViewingNoteQtys(prev => { const u = [...prev]; u[idx] = base.origQty * mult; return u; });
     setViewingNoteItemPrices(prev => { const u = [...prev]; u[idx] = parseFloat((base.notePrice / mult).toFixed(6)); return u; });
     setViewingNoteMultipliers(prev => { const u = [...prev]; u[idx] = 1; return u; });
@@ -5658,13 +5682,34 @@ export default function Page() {
 
   // Desfaz a conversão de medida deste item: volta à unidade, quantidade e preço por unidade da
   // nota. Não apaga a medida cadastrada no produto (tradução permanente) — só vale para este item.
-  const handleQuickEditRevert = (idx: number) => {
+  const handleQuickEditRevert = async (idx: number) => {
     if (!viewingReviewNote) return;
+    const noteId = viewingReviewNote.id;
     const item = viewingReviewNote.items[idx];
     const liveQty = Number(viewingNoteQtys[idx] ?? item.qty) || 0;
     const liveMult = Number(viewingNoteMultipliers[idx] ?? item.multiplier) || 1;
     const livePrice = Number(viewingNoteItemPrices[idx] ?? item.price) || 0;
-    const origQty = Number(item.original_qty) || Math.round(liveQty / liveMult) || 0;
+    let origQty = Number(item.original_qty) || Math.round(liveQty / liveMult) || 0;
+
+    // Linha manual convertida antes de a quantidade original passar a ser gravada: o fator só
+    // existe na medida cadastrada do produto. Só usa se houver uma única candidata que feche.
+    if (!item.original_qty && liveMult === 1 && viewingNoteMeasureConverted[idx] && liveQty > 0) {
+      const unitName = String(viewingNoteUnits[idx] ?? item.unit ?? '').trim().toUpperCase();
+      const { data } = item.product_id
+        ? await supabase.from('supplier_units').select('unit_name, multiplier').eq('product_id', item.product_id)
+        : { data: [] as any[] };
+      if (viewingReviewNoteIdRef.current !== noteId) return; // trocou de nota durante a busca
+      const mults = Array.from(new Set((data || [])
+        .filter((r: any) => String(r.unit_name ?? '').trim().toUpperCase() === unitName)
+        .map((r: any) => Number(r.multiplier))
+        .filter((m: number) => m > 1 && Number.isInteger(liveQty / m))));
+      if (mults.length !== 1) {
+        setNotification({ type: 'error', message: 'Não foi possível descobrir a quantidade original deste item. Corrija a quantidade e o preço direto na tabela da nota.' });
+        return;
+      }
+      origQty = liveQty / mults[0];
+    }
+
     const mult = origQty > 0 && liveQty > 0 ? liveQty / origQty : 1;
     const notePrice = (livePrice / liveMult) * mult;
     quickEditBaseRef.current = null;
@@ -5673,6 +5718,17 @@ export default function Page() {
     setViewingNoteMultipliers(prev => { const u = [...prev]; u[idx] = 1; return u; });
     setViewingNoteUnits(prev => { const u = [...prev]; u[idx] = item.original_unit || item.unit || 'UN'; return u; });
     setViewingNoteMeasureConverted(prev => { const u = [...prev]; u[idx] = false; return u; });
+    // Linha manual volta a não ter "original": senão, mudar a quantidade depois pareceria conversão.
+    if (item.base_from_conversion) {
+      setViewingReviewNote(prev => {
+        if (!prev || prev.id !== noteId) return prev;
+        const items = [...prev.items];
+        const { original_qty: _q, original_price: _p, original_unit: _u, base_from_conversion: _b, ...rest } = items[idx];
+        // unit junto: o salvamento automático pode já ter gravado nele a unidade convertida.
+        items[idx] = { ...rest, unit: item.original_unit || item.unit || 'UN' };
+        return { ...prev, items };
+      });
+    }
   };
 
   // Mesma convenção da célula Preço Custo: grava preço = custo × multiplicador vigente.
@@ -14798,7 +14854,8 @@ export default function Page() {
                       return { ...prev, items };
                     })}
                     discrepancy={getItemDiscrepancy(idx, item)}
-                    onRevertConversion={() => handleQuickEditRevert(idx)}
+                    measureConverted={!!viewingNoteMeasureConverted[idx]}
+                    onRevertConversion={() => { void handleQuickEditRevert(idx); }}
                     registeredPrice={getQuickEditRegisteredPrice(item)}
                     onUpdateRegisteredPrice={() => handleQuickEditUpdateRegisteredPrice(idx)}
                     checkBox={!!item.check_box}
