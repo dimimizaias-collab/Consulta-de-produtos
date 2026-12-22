@@ -1146,9 +1146,13 @@ export default function Page() {
   const [noteQuickSearch, setNoteQuickSearch] = useState('');
   const [noteQuickSearchCol, setNoteQuickSearchCol] = useState<string | null>(null); // null = todas
   const [noteQuickSearchMenuOpen, setNoteQuickSearchMenuOpen] = useState(false);
-  // Zera ao trocar/fechar a nota, senão a próxima abre já filtrada sem o usuário perceber.
+  // Termo pesquisado na lista de Entrada de Mercadoria, a aplicar na nota que está abrindo.
+  const pendingNoteSearchRef = useRef('');
+  // Ao trocar/fechar a nota, começa com o termo vindo da lista (se houver) ou zera, senão a
+  // próxima abre já filtrada sem o usuário perceber.
   useEffect(() => {
-    setNoteQuickSearch('');
+    setNoteQuickSearch(pendingNoteSearchRef.current);
+    pendingNoteSearchRef.current = '';
     setNoteQuickSearchCol(null);
     setNoteQuickSearchMenuOpen(false);
   }, [viewingReviewNote?.id]);
@@ -6821,6 +6825,8 @@ export default function Page() {
   const matchesNoteQuickSearch = (it: any, i: number): boolean => {
     const term = normalizeSearch(noteQuickSearch.trim());
     if (!term) return true;
+    // SKU não tem coluna própria, mas a busca da lista de notas o considera.
+    if (!noteQuickSearchCol && normalizeSearch(viewingNoteSkus[i] || it.sku || '').includes(term)) return true;
     const keys = noteQuickSearchCol ? [noteQuickSearchCol] : NOTE_QUICK_SEARCH_COLS.map(c => c.key);
     return keys.some(k => {
       const v = normalizeSearch(getReviewColText(k, it, i));
@@ -8126,11 +8132,17 @@ export default function Page() {
                   onManualNoteClick={handleCreateManifestNote}
                   setNotification={setNotification}
                   reviewNotes={reviewNotes}
-                  onViewReviewNote={(note) => {
-                    openReviewNoteWithLock(note, () => setTimeout(() => captureSnapshot(), 0));
+                  onViewReviewNote={(note, itemSearch) => {
+                    openReviewNoteWithLock(note, () => {
+                      pendingNoteSearchRef.current = itemSearch ?? '';
+                      setTimeout(() => captureSnapshot(), 0);
+                    });
                   }}
-                  onViewMobile={(note) => {
-                    openReviewNoteWithLock(note, () => setNoteModeChoiceOpen(true));
+                  onViewMobile={(note, itemSearch) => {
+                    openReviewNoteWithLock(note, () => {
+                      pendingNoteSearchRef.current = itemSearch ?? '';
+                      setNoteModeChoiceOpen(true);
+                    });
                   }}
                   onApproveNote={handleApproveNote}
                   onLinkNote={handleLinkNote}
@@ -16900,6 +16912,7 @@ export default function Page() {
           <MobileNoteView
             note={viewingReviewNote}
             products={products}
+            query={noteQuickSearch}             setQuery={setNoteQuickSearch}
             eans={viewingNoteEans}              setEans={setViewingNoteEans}
             skus={viewingNoteSkus}              setSkus={setViewingNoteSkus}
             qtys={viewingNoteQtys}              setQtys={setViewingNoteQtys}

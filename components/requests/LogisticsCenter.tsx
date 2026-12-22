@@ -253,7 +253,8 @@ interface LogisticsCenterProps {
   onImportClick: () => void;
   onManualNoteClick: () => void;
   reviewNotes: ReviewNote[];
-  onViewReviewNote: (note: ReviewNote) => void;
+  // itemSearch: termo pesquisado na lista, para a nota já abrir filtrada pelo mesmo item.
+  onViewReviewNote: (note: ReviewNote, itemSearch?: string) => void;
   onApproveNote: (noteId: string) => void;
   onLinkNote?: (noteId: string, transactionId: string | null) => void;
   pendingOpenNoteId?: string | null;
@@ -261,7 +262,7 @@ interface LogisticsCenterProps {
   bulkDrafts?: any[];
   onApproveBulkDraft?: (noteId: string, items: any[]) => void;
   onDeleteBulkDraft?: (noteId: string) => void;
-  onViewMobile?: (note: ReviewNote) => void;
+  onViewMobile?: (note: ReviewNote, itemSearch?: string) => void;
   setNotification: (notif: { type: 'success' | 'error', message: string } | null) => void;
   colaboradorId?: string | null;
   colaboradorNome?: string | null;
@@ -632,6 +633,22 @@ export function LogisticsCenter({
   // usadas para marcar os pontinhos do calendário do mês inteiro.
   const sectionNotesRaw = reviewNotes;
 
+  const itemMatchesSearch = (item: any, q: string) =>
+    (item.supplier_code || '').toLowerCase().includes(q) ||
+    (item.original_description || '').toLowerCase().includes(q) ||
+    (item.name || '').toLowerCase().includes(q) ||
+    (item.ean || '').toLowerCase().includes(q) ||
+    (item.sku || '').toLowerCase().includes(q);
+
+  // Termo a levar para dentro da nota. Vazio quando a nota foi achada pelo fornecedor/número e
+  // nenhum item bate — senão ela abriria com a tabela vazia.
+  const itemSearchFor = (note: ReviewNote): string => {
+    const term = noteSearch.trim();
+    const q = term.toLowerCase();
+    if (!q || (note.noteNumber || '').toLowerCase() === q) return '';
+    return (note.items || []).some((item: any) => itemMatchesSearch(item, q)) ? term : '';
+  };
+
   const filterNotesBySearch = (notes: ReviewNote[]) => {
     const q = noteSearch.trim().toLowerCase();
     if (!q) return notes;
@@ -639,13 +656,7 @@ export function LogisticsCenter({
       (note.supplierName || '').toLowerCase().includes(q) ||
       (note.noteNumber || '').toLowerCase().includes(q) ||
       (note.fileName || '').toLowerCase().includes(q) ||
-      (note.items || []).some((item: any) =>
-        (item.supplier_code || '').toLowerCase().includes(q) ||
-        (item.original_description || '').toLowerCase().includes(q) ||
-        (item.name || '').toLowerCase().includes(q) ||
-        (item.ean || '').toLowerCase().includes(q) ||
-        (item.sku || '').toLowerCase().includes(q)
-      )
+      (note.items || []).some((item: any) => itemMatchesSearch(item, q))
     );
   };
 
@@ -1078,7 +1089,7 @@ export function LogisticsCenter({
                 return (
                 <div
                   key={note.id}
-                  onClick={() => (onViewMobile ?? onViewReviewNote)(note)}
+                  onClick={() => (onViewMobile ?? onViewReviewNote)(note, itemSearchFor(note))}
                   className="bg-[#FDFAF0] dark:bg-[#252520] border border-[#E0D8BF] dark:border-white/[0.08] rounded-[20px] p-3.5 flex items-center gap-3 cursor-pointer active:scale-[0.98] transition-transform"
                 >
                   {/* Avatar */}
@@ -2208,7 +2219,7 @@ export function LogisticsCenter({
                         <td className="">
                           <div className="flex items-center gap-1">
                             <button
-                              onClick={() => onViewReviewNote(note)}
+                              onClick={() => onViewReviewNote(note, itemSearchFor(note))}
                               title="Ver / editar nota"
                               className="w-[26px] h-[26px] border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-primary hover:bg-primary hover:text-white hover:border-primary transition-all flex items-center justify-center"
                             >

@@ -101,6 +101,7 @@ interface MobileNoteViewProps {
   note: ReviewNote;
   products: any[];
 
+  query: string;               setQuery: (query: string) => void;
   eans: string[];              setEans: React.Dispatch<React.SetStateAction<string[]>>;
   skus: string[];              setSkus: React.Dispatch<React.SetStateAction<string[]>>;
   qtys: (number | null)[];     setQtys: React.Dispatch<React.SetStateAction<(number | null)[]>>;
@@ -551,6 +552,7 @@ function LinkingPanel({ idx, item, products, onLink, onClose, motherDraft, onOpe
 
 export function MobileNoteView({
   note, products,
+  query, setQuery,
   eans, setEans, skus, setSkus, qtys, setQtys,
   itemPrices, setItemPrices, sellPrices, setSellPrices,
   verified, setVerified, reviewTimestamps, setReviewTimestamps, units, multipliers, distribuicao, setDistribuicao,
@@ -571,7 +573,6 @@ export function MobileNoteView({
   const [noteEditorTab, setNoteEditorTab] = useState<'produtos' | 'recebimento'>('produtos');
   const [statusConfirm, setStatusConfirm] = useState<NoteStatus | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [query, setQuery] = useState('');
   const [itemFilter, setItemFilter] = useState<'todos' | 'sem_ean' | 'pendentes' | 'duplicados' | 'sem_preco_venda' | 'sem_unidade'>('todos');
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
