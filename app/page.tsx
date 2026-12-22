@@ -2,6 +2,8 @@
 
 import { Sidebar } from '@/components/Sidebar';
 import { NoteAutoSaveStatus, type NoteAutoSaveState } from '@/components/shared/NoteAutoSaveStatus';
+import { NotePeers, NoteCollabNotices, type NotePeer, type NoteCollabNotice } from '@/components/shared/NoteCollab';
+import { ensureItemUids, holdNote, labeledChanges, mergeNote, sameDoc, sameValue, waitNoteFree, type NoteDoc } from '@/lib/noteMerge';
 import { BottomNav } from '@/components/BottomNav';
 import { TopNav } from '@/components/TopNav';
 import { NotificationsPage, type AppNotification } from '@/components/NotificationsPage';
@@ -45,8 +47,8 @@ import { Filter, Plus, Minus, X, Edit2, CheckCircle2, Download, FileUp, Search, 
   ChevronsRight, Check, Trash2, ArrowLeftRight, BarChart3, Link as LinkIcon, ArrowRight, ArrowDown, ArrowUp, Package, LogIn, FileText, ShoppingCart, Truck, BookText, Users, Pencil, ClipboardList, SendHorizonal, Ban, Save, Ruler, Zap, Layers, AlertTriangle, Undo2, Redo2, Bookmark, ShieldCheck, Copy, EyeOff, Calendar, Building2, Wallet, TrendingUp, TrendingDown, Hash, MapPin, Tag, Barcode, LayoutGrid, Factory, IdCard, AlignLeft, Columns3, Boxes, Info, ScrollText, FileCode2, Upload, DollarSign, Printer, Loader2, Send } from 'lucide-react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'motion/react';
-import { useState, useMemo, useEffect, useRef, useCallback, Fragment, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback, Fragment, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { squareTabCls } from '@/components/shared/squareTabs';
 import { cn, getDirectImageUrl } from '@/lib/utils';
 import { useViewMode } from '@/lib/view-mode';
@@ -85,6 +87,18 @@ function noteSaveSignatureOf(note: any, status: string, items: any[]): string {
     note.supplierId, note.supplierName, status, (note.originalNfeXml || '').length, items,
   ]);
 }
+
+// ── Edição simultânea da nota (ver lib/noteMerge.ts e supabase/add_review_notes_collab.sql) ──
+// Ligada quando a linha do banco traz `rev`; sem o script rodado, vale o lock antigo (um por vez).
+const NOTE_REV_POLL_MS = 20 * 1000;
+// Estado de conferência chega em tempo real por review_note_items; o JSON da nota pode estar atrasado.
+const NOTE_STATE_FIELDS = ['stage', 'check_box', 'check_shelf', 'flags', 'sent_by_name', 'sent_at', 'discrepancy'];
+type NoteSync = { rev: number; remote: NoteDoc; base: NoteDoc | null; mine: Map<string, any> };
+const noteHeaderOf = (n: any, status?: string): Record<string, any> => ({
+  fileName: n.fileName || '', noteNumber: n.noteNumber || null, receivedDate: n.receivedDate || null,
+  orderDate: n.orderDate || null, companyId: n.companyId || null, supplierId: n.supplierId || null,
+  supplierName: n.supplierName || null, originalNfeXml: n.originalNfeXml || null, status: status ?? getNoteStatus(n),
+});
 
 // ── Edição simultânea do cadastro de produto ──
 // Campos de `products` que a janela de edição mostra, no formato do formulário (editingProduct).
@@ -703,7 +717,16 @@ export default function Page() {
   const [reviewNotes, setReviewNotes] = useState<ReviewNote[]>([]);
   const [currentNfTimestamp, setCurrentNfTimestamp] = useState('');
   const [currentNfFileName, setCurrentNfFileName] = useState('');
-  const [viewingReviewNote, setViewingReviewNote] = useState<ReviewNote | null>(null);
+  const [viewingReviewNote, setViewingReviewNoteRaw] = useState<ReviewNote | null>(null);
+  // Todo item da nota aberta tem uid (a junção com a edição dos outros depende disso).
+  const setViewingReviewNote = useCallback((next: ReviewNote | null | ((prev: ReviewNote | null) => ReviewNote | null)) => {
+    setViewingReviewNoteRaw(prev => {
+      const value = typeof next === 'function' ? next(prev) : next;
+      if (!value) return value;
+      const items = ensureItemUids(value.items ?? []);
+      return items === value.items ? value : { ...value, items };
+    });
+  }, []);
   const [viewingNoteSellPrices, setViewingNoteSellPrices] = useState<number[]>([]);
   const [viewingNoteVerified, setViewingNoteVerified] = useState<boolean[]>([]);
   const [viewingNoteReviewTimestamps, setViewingNoteReviewTimestamps] = useState<(string | null)[]>([]);
@@ -1003,7 +1026,14 @@ export default function Page() {
   const [noteLabelSearch, setNoteLabelSearch] = useState('');
   const viewingReviewNoteId = viewingReviewNote?.id;
   const viewingReviewNoteIdRef = useRef(viewingReviewNoteId);
-  useEffect(() => { viewingReviewNoteIdRef.current = viewingReviewNoteId; }, [viewingReviewNoteId]);
+  const viewingReviewNoteRef = useRef(viewingReviewNote);
+  useLayoutEffect(() => {
+    viewingReviewNoteIdRef.current = viewingReviewNoteId;
+    viewingReviewNoteRef.current = viewingReviewNote;
+  }, [viewingReviewNoteId, viewingReviewNote]);
+  // Edição simultânea: última sincronização de cada nota aberta nesta sessão.
+  const noteSyncRef = useRef<Map<string, NoteSync>>(new Map());
+  const [noteCollab, setNoteCollab] = useState(false); // a nota aberta aceita vários adms?
   useEffect(() => { setQuickEditIdx(null); quickEditBaseRef.current = null; }, [viewingReviewNoteId]);
   const [distribModalDraft, setDistribModalDraft] = useState<Record<string, string>>({});
   const [viewingNoteUnits, setViewingNoteUnits] = useState<string[]>([]);
@@ -2056,6 +2086,47 @@ export default function Page() {
   const countOpenFlags = (items: any[] = []) =>
     items.reduce((sum: number, it: any) => sum + (it.flags ?? []).filter((f: any) => !f.resolvida).length, 0);
 
+  const mapReviewNoteRow = (n: any, stateRows?: Map<number, any>): ReviewNote => ({
+    id: n.id,
+    timestamp: n.timestamp_label,
+    fileName: n.file_name,
+    items: mergeItemStates(n.items, stateRows),
+    itemCount: n.item_count,
+    verifiedCount: n.verified_count,
+    approved: n.approved ?? false,
+    status: n.status ?? (n.approved ? 'aprovada' : 'revisao'),
+    noteNumber: n.note_number ?? undefined,
+    accessKey: n.access_key ?? undefined,
+    supplierName: n.supplier_name ?? undefined,
+    supplierId: n.supplier_id ?? null,
+    companyId: n.company_id ?? null,
+    stockAppliedAt: n.stock_applied_at ?? null,
+    stockAppliedCompanies: n.stock_applied_companies ?? [],
+    lockedById: n.locked_by_id ?? null,
+    lockedByName: n.locked_by_name ?? null,
+    lockedAt: n.locked_at ?? null,
+    receivedDate: n.received_date ?? undefined,
+    orderDate: n.order_date ?? undefined,
+    createdAt: n.created_at ?? undefined,
+    finance_transaction_id: n.finance_transaction_id ?? null,
+    distributionStatus: n.distribution_status ?? null,
+    distributionSentAt: n.distribution_sent_at ?? null,
+    distributionSentByName: n.distribution_sent_by_name ?? null,
+    originalNfeXml: n.original_nfe_xml ?? null,
+  });
+
+  // Nota direto do banco + a rev dela (null = script de edição simultânea ainda não rodado).
+  const fetchNoteFresh = async (noteId: string): Promise<{ note: ReviewNote; rev: number | null; byName: string | null } | null> => {
+    const [{ data, error }, { data: stateRows }] = await Promise.all([
+      supabase.from('review_notes').select('*').eq('id', noteId).maybeSingle(),
+      supabase.from('review_note_items').select('*').eq('note_id', noteId),
+    ]);
+    if (error) throw error;
+    if (!data) return null;
+    const rows = new Map<number, any>((stateRows ?? []).map((r: any) => [r.item_idx, r]));
+    return { note: mapReviewNoteRow(data, rows), rev: typeof data.rev === 'number' ? data.rev : null, byName: data.rev_by_name ?? null };
+  };
+
   const fetchReviewNotes = async () => {
     const { data } = await supabase
       .from('review_notes')
@@ -2083,34 +2154,7 @@ export default function Page() {
       const isAdmin = role === null || role === 'admin';
       const visible = data.filter((n: any) => isAdmin
         || [...(rowsByNote.get(n.id)?.values() ?? [])].some((r: any) => r.stage === 'conferencia'));
-      setReviewNotes(visible.map((n: any) => ({
-        id: n.id,
-        timestamp: n.timestamp_label,
-        fileName: n.file_name,
-        items: mergeItemStates(n.items, rowsByNote.get(n.id)),
-        itemCount: n.item_count,
-        verifiedCount: n.verified_count,
-        approved: n.approved ?? false,
-        status: n.status ?? (n.approved ? 'aprovada' : 'revisao'),
-        noteNumber: n.note_number ?? undefined,
-        accessKey: n.access_key ?? undefined,
-        supplierName: n.supplier_name ?? undefined,
-        supplierId: n.supplier_id ?? null,
-        companyId: n.company_id ?? null,
-        stockAppliedAt: n.stock_applied_at ?? null,
-        stockAppliedCompanies: n.stock_applied_companies ?? [],
-        lockedById: n.locked_by_id ?? null,
-        lockedByName: n.locked_by_name ?? null,
-        lockedAt: n.locked_at ?? null,
-        receivedDate: n.received_date ?? undefined,
-        orderDate: n.order_date ?? undefined,
-        createdAt: n.created_at ?? undefined,
-        finance_transaction_id: n.finance_transaction_id ?? null,
-        distributionStatus: n.distribution_status ?? null,
-        distributionSentAt: n.distribution_sent_at ?? null,
-        distributionSentByName: n.distribution_sent_by_name ?? null,
-        originalNfeXml: n.original_nfe_xml ?? null,
-      })));
+      setReviewNotes(visible.map((n: any) => mapReviewNoteRow(n, rowsByNote.get(n.id))));
     }
   };
 
@@ -2410,7 +2454,7 @@ export default function Page() {
   // A quantidade só é somada UMA VEZ por nota (guarda: stock_applied_at) — resalvar/reaprovar
   // uma nota que já teve o estoque lançado não soma de novo; o preço pode ser resincronizado
   // sempre, pois é uma regra de "só avança se a data for mais recente", não um incremento.
-  const applyNoteToCompanyStock = useCallback(async (note: ReviewNote) => {
+  const applyNoteToCompanyStockNow = useCallback(async (note: ReviewNote) => {
     // Produtos marcados como Falta com "Produto não veio" (falta total) não devem ter preço/
     // estoque gravados na aprovação — eles nunca chegaram. O vínculo com o dicionário (botão
     // "Vincular") continua disponível normalmente, só não dispara essa gravação automática.
@@ -2620,6 +2664,35 @@ export default function Page() {
     fetchProducts();
   }, [primaryCompanyId]);
 
+  // Uma pessoa por vez nas operações que não podem repetir (somar estoque, enviar distribuição):
+  // o UPDATE condicional é atômico no Postgres. Usa as colunas do lock antigo; se a página cair no
+  // meio, a trava expira sozinha (NOTE_LOCK_TTL_MS).
+  const withNoteMutex = useCallback(async <T,>(noteId: string, fn: () => Promise<T>): Promise<T> => {
+    const deadline = Date.now() + 20_000;
+    const token = new Date().toISOString();
+    for (;;) {
+      const now = Date.now();
+      const { data, error } = await supabase.from('review_notes')
+        .update({ locked_by_id: colaboradorId, locked_by_name: colaboradorNome, locked_at: token })
+        .eq('id', noteId)
+        .or(`locked_at.is.null,locked_at.lt.${new Date(now - NOTE_LOCK_TTL_MS).toISOString()}`)
+        .select('id');
+      if (error) throw error;
+      if (data?.length) break;
+      if (now > deadline) throw new Error('Outra pessoa está finalizando esta nota. Tente de novo em instantes.');
+      await new Promise(r => setTimeout(r, 400));
+    }
+    try { return await fn(); } finally {
+      await supabase.from('review_notes').update({ locked_by_id: null, locked_by_name: null, locked_at: null })
+        .eq('id', noteId).eq('locked_at', token);
+    }
+  }, [colaboradorId, colaboradorNome]);
+
+  const applyNoteToCompanyStock = useCallback(async (note: ReviewNote, collab = false) => {
+    if (!collab) return applyNoteToCompanyStockNow(note);
+    return withNoteMutex(note.id, () => applyNoteToCompanyStockNow(note));
+  }, [applyNoteToCompanyStockNow, withNoteMutex]);
+
   useEffect(() => {
     fetchManufacturers();
     (async () => {
@@ -2679,7 +2752,9 @@ export default function Page() {
   }, [viewingNoteId]);
 
   const handleApproveNote = async (noteId: string) => {
-    const noteToApprove = reviewNotes.find(n => n.id === noteId);
+    // Direto do banco: outra pessoa pode ter editado a nota depois que esta lista foi carregada.
+    const fresh = await fetchNoteFresh(noteId);
+    const noteToApprove = fresh?.note ?? reviewNotes.find(n => n.id === noteId);
     if (noteToApprove && countOpenFlags(noteToApprove.items) > 0) {
       setNotification({ type: 'error', message: 'Há divergências de preço/conversão em aberto. Resolva-as antes de aprovar a nota.' });
       return;
@@ -2688,8 +2763,8 @@ export default function Page() {
     setReviewNotes(prev => prev.map(n => n.id === noteId ? { ...n, approved: true, status: 'aprovada' } : n));
 
     // Gera notificação de aprovação
-    const note = reviewNotes.find(n => n.id === noteId);
-    if (note) await applyNoteToCompanyStock(note);
+    const note = noteToApprove;
+    if (note) await applyNoteToCompanyStock(note, fresh?.rev != null);
 
     const insertPayload = {
       type: 'note_approved',
@@ -2759,11 +2834,13 @@ export default function Page() {
     }
     if (viewingReviewNote.distributionStatus === 'distribuicao_enviada') return;
     setSendingDistribution(true);
+    let claimed = false;
     try {
       // Garante que a distribuição (e qualquer outra edição pendente) já está salva antes
       // de gerar os manifestos a partir dela.
-      await persistNote();
-      const note = viewingReviewNote;
+      const note = (await persistNote()) ?? viewingReviewNote;
+      if (note.distributionStatus === 'distribuicao_enviada') return;
+      const noteAdjColumns: AdjColumn[] = (note.items[0] as any)?.adj_columns_full ?? adjColumns;
       const originCompanyId = note.companyId;
       if (!originCompanyId) throw new Error(EMPRESA_REQUIRED_MSG);
 
@@ -2778,7 +2855,7 @@ export default function Page() {
       let pendentesVinculo = 0;
       const nowIsoForPricing = new Date().toISOString();
       note.items.forEach((item: any, idx: number) => {
-        const dist = viewingNoteDistribByCompany[idx] ?? item.distribuicaoByCompany ?? {};
+        const dist = item.distribuicaoByCompany ?? {};
         if (!item.product_id && Object.values(dist).some(q => (Number(q) || 0) > 0)) pendentesVinculo++;
         Object.entries(dist).forEach(([companyId, qty]) => {
           const q = Number(qty) || 0;
@@ -2787,23 +2864,24 @@ export default function Page() {
           // Custo unitário real da nota: Descontos/Acréscimos manuais + rateio fiscal por
           // unidade (IPI/ST/frete...). Registro interno — o XML corrigido da nota não desconta
           // a distribuição, então os dois não precisam fechar entre si.
-          const mult = (viewingNoteMultipliers[idx] ?? item.multiplier) || 1;
-          const itemQty = viewingNoteQtys[idx] ?? item.qty ?? 0;
-          const rawCost = (viewingNoteItemPrices[idx] ?? item.price ?? 0) / mult;
-          const { disc, sur } = calcAdjAmounts(rawCost, itemQty || 1, idx, adjColumns.filter(c => !c.fiscal));
-          const costPrice = rawCost - disc + sur + calcFiscalPerUnit(adjColumns, idx, itemQty);
+          // Tudo lido da nota recém-gravada, que já inclui o que outros editaram junto.
+          const mult = item.multiplier || 1;
+          const itemQty = item.qty ?? 0;
+          const rawCost = (item.price ?? 0) / mult;
+          const { disc, sur } = calcAdjAmounts(rawCost, itemQty || 1, idx, noteAdjColumns.filter(c => !c.fiscal));
+          const costPrice = rawCost - disc + sur + calcFiscalPerUnit(noteAdjColumns, idx, itemQty);
           // Preço de venda já lançado na nota para essa loja (botão "Precificar para outra
           // empresa") chega pronto no manifesto — a loja destino ainda pode alterar lá.
-          const notePrice = getExtraSellPrice(companyId, idx, item);
+          const notePrice = item.pricingByCompany?.[companyId]?.precoVenda ?? undefined;
           const hasNotePrice = notePrice !== undefined && notePrice > 0;
           byCompany[companyId].push({
             salePriceDestination: hasNotePrice ? notePrice : null,
-            salePriceDestinationAt: hasNotePrice ? (getExtraPriceTimestamp(companyId, idx, item) ?? nowIsoForPricing) : null,
+            salePriceDestinationAt: hasNotePrice ? (item.pricingByCompany?.[companyId]?.precoAt ?? nowIsoForPricing) : null,
             productId: item.product_id || null,
             sourceIdx: idx,
             productName: item.product_id ? (item.name || item.original_description || 'Produto') : (item.original_description || item.name || 'Produto'),
-            sku: (viewingNoteSkus[idx] ?? item.sku) || null,
-            ean: (viewingNoteEans[idx] ?? item.ean) || null,
+            sku: item.sku || null,
+            ean: item.ean || null,
             qty: q,
             costPrice,
           });
@@ -2829,6 +2907,19 @@ export default function Page() {
 
       const nowIso = new Date().toISOString();
       const shippingDate = note.receivedDate || nowIso.slice(0, 10);
+
+      // Só um consegue marcar: dois adms clicando juntos criariam os manifestos em dobro.
+      const { data: claim, error: claimError } = await supabase.from('review_notes')
+        .update({ distribution_status: 'distribuicao_enviada' })
+        .eq('id', note.id)
+        .or('distribution_status.is.null,distribution_status.neq.distribuicao_enviada')
+        .select('id');
+      if (claimError) throw claimError;
+      if (!claim?.length) {
+        setNotification({ type: 'error', message: 'Outra pessoa acabou de enviar a distribuição desta nota.' });
+        return;
+      }
+      claimed = true;
 
       for (const destCompanyId of destCompanyIds) {
         // Manifestos originados de uma nota usam o nome do Fornecedor + sufixo sequencial
@@ -2876,9 +2967,11 @@ export default function Page() {
         distribution_sent_by_id: colaboradorId || null,
         distribution_sent_by_name: colaboradorNome || null,
       }).eq('id', note.id);
+      claimed = false; // concluída: um erro daqui pra frente não desfaz o envio
 
       const updatedNote: ReviewNote = { ...note, distributionStatus: 'distribuicao_enviada', distributionSentAt: nowIso, distributionSentByName: colaboradorNome || null };
-      setViewingReviewNote(updatedNote);
+      setViewingReviewNote(prev => (prev && prev.id === note.id
+        ? { ...prev, distributionStatus: 'distribuicao_enviada', distributionSentAt: nowIso, distributionSentByName: colaboradorNome || null } : prev));
       setReviewNotes(prev => prev.map(n => n.id === note.id ? updatedNote : n));
       setNotification({ type: 'success', message: `Distribuição enviada — ${destCompanyIds.length} manifesto(s) criado(s).${pendentesVinculo > 0 ? ` ${pendentesVinculo} item(ns) sem produto ficaram pendentes de vínculo no manifesto.` : ''}` });
 
@@ -2891,6 +2984,9 @@ export default function Page() {
         }
       } catch { /* a pergunta é opcional — sem ela, dá para ratear depois pela movimentação */ }
     } catch (err: any) {
+      if (claimed) {
+        await supabase.from('review_notes').update({ distribution_status: viewingReviewNote.distributionStatus ?? null }).eq('id', viewingReviewNote.id);
+      }
       setNotification({ type: 'error', message: err.message || 'Erro ao enviar distribuição.' });
     } finally {
       setSendingDistribution(false);
@@ -3426,17 +3522,13 @@ export default function Page() {
       // criadas; as antigas continuam no banco, só não aparecem.)
 
       // Reflete as mudanças na nota aberta, se o produto editado estiver vinculado a algum item dela
-      if (viewingReviewNote) {
-        let touched = false;
-        const updatedItems = viewingReviewNote.items.map((it: any) => {
-          if (it.product_id !== editingProduct.id) return it;
-          touched = true;
-          return { ...it, name: productToUpdate.name, sku: productToUpdate.sku, ean: productToUpdate.ean };
-        });
-        if (touched) {
-          setViewingReviewNote({ ...viewingReviewNote, items: updatedItems });
-          setViewingNoteEans(prev => viewingReviewNote.items.map((it: any, i: number) => it.product_id === editingProduct.id ? productToUpdate.ean : (prev[i] ?? it.ean ?? '')));
-          setViewingNoteSkus(prev => viewingReviewNote.items.map((it: any, i: number) => it.product_id === editingProduct.id ? productToUpdate.sku : (prev[i] ?? it.sku ?? '')));
+      const openNote = viewingReviewNoteRef.current;
+      if (openNote) {
+        const patch = { name: productToUpdate.name, sku: productToUpdate.sku, ean: productToUpdate.ean };
+        if (openNote.items.some((it: any) => it.product_id === editingProduct.id)) {
+          setViewingReviewNote(prev => prev && { ...prev, items: prev.items.map((it: any) => it.product_id === editingProduct.id ? { ...it, ...patch } : it) });
+          setViewingNoteEans(prev => openNote.items.map((it: any, i: number) => it.product_id === editingProduct.id ? productToUpdate.ean : (prev[i] ?? it.ean ?? '')));
+          setViewingNoteSkus(prev => openNote.items.map((it: any, i: number) => it.product_id === editingProduct.id ? productToUpdate.sku : (prev[i] ?? it.sku ?? '')));
         }
       }
 
@@ -4021,7 +4113,7 @@ export default function Page() {
         setNotification({ type: 'error', message: 'Esse arquivo não parece ser o XML de uma NFe (falta a tag infNFe).' });
         return;
       }
-      setViewingReviewNote({ ...viewingReviewNote, originalNfeXml: text });
+      setViewingReviewNote(prev => prev && { ...prev, originalNfeXml: text });
       setNotification({ type: 'success', message: 'XML original anexado — clique em Salvar para gravar na nota.' });
     } catch {
       setNotification({ type: 'error', message: 'Não foi possível ler o arquivo selecionado.' });
@@ -4032,7 +4124,7 @@ export default function Page() {
   // depois), este lê o XML e SUBSTITUI os itens da nota pelos itens da NFe — mesmo casamento
   // com o cadastro (EAN/SKU/mapeamento/Produto Mãe) usado na importação de planilha — e já
   // deixa o XML anexado também, então os dois usos (molde + correção) ficam resolvidos de uma vez.
-  const handleUseXmlAsNoteTemplate = async (file: File) => {
+  const handleUseXmlAsNoteTemplate = holdNote(async (file: File) => {
     if (!viewingReviewNote) return;
     try {
       const text = await file.text();
@@ -4102,7 +4194,7 @@ export default function Page() {
     } finally {
       setImporting(false);
     }
-  };
+  });
 
   const generateBarcodeDataUrl = (code: string): string => {
     const canvas = document.createElement('canvas');
@@ -4617,7 +4709,7 @@ export default function Page() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewingReviewNote, viewingNoteItemPrices, viewingNoteUnits, viewingNoteMultipliers, viewingNoteQtys, viewingNoteMeasureConverted]);
 
-  const handleReviewUseTranslation = async (idx: number) => {
+  const handleReviewUseTranslation = holdNote(async (idx: number) => {
     if (!viewingReviewNote) return;
     const item = viewingReviewNote.items[idx];
     if (!item.product_id) {
@@ -4649,7 +4741,7 @@ export default function Page() {
     } finally {
       setReviewLoadingUnitIdx(null);
     }
-  };
+  });
 
   const confirmTranslationChoice = useCallback(() => {
     if (translationChoiceIdx === null) return;
@@ -4696,6 +4788,9 @@ export default function Page() {
     setCanRedo(false);
   }, [viewingReviewNote, viewingNoteEans, viewingNoteSkus, viewingNoteQtys, viewingNoteItemPrices, viewingNoteUnits, viewingNoteMultipliers, viewingNoteMeasureConverted, viewingNoteQtyPriceEdited, viewingNoteDistribuicao, viewingNoteDistribByCompany, viewingNoteSellPrices, viewingNoteVerified, viewingNoteReviewTimestamps, viewingNoteDiscrepancies, adjColumns]);
 
+  const captureSnapshotRef = useRef(captureSnapshot);
+  useLayoutEffect(() => { captureSnapshotRef.current = captureSnapshot; }, [captureSnapshot]);
+
   const applySnapshot = useCallback((snap: any) => {
     setViewingReviewNote(snap.viewingReviewNote);
     setViewingNoteEans(snap.viewingNoteEans);
@@ -4739,22 +4834,9 @@ export default function Page() {
     setCanRedo(false);
   }, []);
 
-  // Carrega os states de edição de uma nota de revisão a partir do objeto ReviewNote — extraído
-  // para ser reutilizado tanto ao abrir uma nota pela lista de Entrada de Mercadoria (desktop e
-  // mobile) quanto pelo atalho "Ver nota" no histórico de EAN da aba Editar Produto.
-  const openReviewNoteForEditing = useCallback((note: ReviewNote) => {
-    fetchProducts(); // Garante dados de produtos atualizados ao abrir nota (sync multi-usuário)
-    if (supplierNames.length === 0) fetchSuppliers();
-    if (companies.length === 0) fetchCompanies();
-    setViewingReviewNote(note);
-    setNoteEditorTab('produtos');
-    setStatusConfirmTarget(null);
-    setViewingPriceCompanyId(null);
-    setPriceCompanyDropdownOpen(false);
-    setViewingNoteExtraPricing({});
-    setNoteLockBlockedBy(null);
-    setNoteSupplierQuery(note.supplierName || '');
-    setNoteSupplierOpen(false);
+  // Colunas editáveis da tabela da nota (arrays por posição) a partir dos itens — usado ao abrir a
+  // nota e ao receber a edição de outra pessoa.
+  const loadNoteArrays = useCallback((note: ReviewNote) => {
     setViewingNoteSellPrices(note.items.map((item: any) => item.product_price || 0));
     setViewingNoteVerified(note.items.map((item: any) => item.verified || false));
     setViewingNoteEans([]);
@@ -4770,13 +4852,6 @@ export default function Page() {
     setViewingNoteMultipliers(note.items.map((item: any) => item.multiplier || 1));
     setViewingNoteMeasureConverted(note.items.map((item: any) => !!item.measureConverted));
     setViewingNoteQtyPriceEdited(note.items.map((item: any) => !!item.qty_price_manually_edited));
-    setReviewUnitMenuIdx(null);
-    setReviewMeasureIdx(null);
-    setReviewEditableCols(new Set());
-    setReviewFilterActive(false);
-    setReviewColumnFilters({});
-    setReviewFilterOpen(null);
-    setReviewFilterSearch('');
     setViewingNoteReviewTimestamps(note.items.map((item: any) => item.review_timestamp || null));
     setViewingNoteDiscrepancies(note.items.map((item: any) => item.discrepancy ?? null));
     const fi = note.items[0] as any;
@@ -4798,6 +4873,32 @@ export default function Page() {
       }
     }
     setAdjColumns(loadedCols);
+  }, []);
+
+  // Carrega os states de edição de uma nota de revisão a partir do objeto ReviewNote — extraído
+  // para ser reutilizado tanto ao abrir uma nota pela lista de Entrada de Mercadoria (desktop e
+  // mobile) quanto pelo atalho "Ver nota" no histórico de EAN da aba Editar Produto.
+  const openReviewNoteForEditing = useCallback((note: ReviewNote) => {
+    fetchProducts(); // Garante dados de produtos atualizados ao abrir nota (sync multi-usuário)
+    if (supplierNames.length === 0) fetchSuppliers();
+    if (companies.length === 0) fetchCompanies();
+    setViewingReviewNote(note);
+    setNoteEditorTab('produtos');
+    setStatusConfirmTarget(null);
+    setViewingPriceCompanyId(null);
+    setPriceCompanyDropdownOpen(false);
+    setViewingNoteExtraPricing({});
+    setNoteLockBlockedBy(null);
+    setNoteSupplierQuery(note.supplierName || '');
+    setNoteSupplierOpen(false);
+    loadNoteArrays(note);
+    setReviewUnitMenuIdx(null);
+    setReviewMeasureIdx(null);
+    setReviewEditableCols(new Set());
+    setReviewFilterActive(false);
+    setReviewColumnFilters({});
+    setReviewFilterOpen(null);
+    setReviewFilterSearch('');
     setAdjColDialog(null);
     resetNoteHistory();
     const measureProductIds = Array.from(new Set(note.items.map((it: any) => it.product_id).filter(Boolean)));
@@ -4870,6 +4971,33 @@ export default function Page() {
   const openReviewNoteWithLock = useCallback(async (note: ReviewNote, onOpened?: () => void) => {
     if (colaboradorReadyRef.current) await colaboradorReadyRef.current;
     const isExisting = reviewNotes.some(n => n.id === note.id);
+    setNoteCollab(false);
+    // Fora da lista carregada (ex.: nota antiga pelo histórico do EAN) também pode existir no banco;
+    // só a nota recém-criada em memória, vazia, dispensa a consulta.
+    if (isExisting || note.items.length > 0) {
+      setCheckingNoteLock(true);
+      try {
+        await notePersistQueueRef.current; // fechou e reabriu: espera a última gravação terminar
+        const fresh = await fetchNoteFresh(note.id);
+        if (!fresh && isExisting) {
+          setReviewNotes(prev => prev.filter(n => n.id !== note.id));
+          setNotification({ type: 'error', message: 'Esta nota foi excluída por outra pessoa.' });
+          return;
+        }
+        if (fresh && fresh.rev !== null) {
+          noteSyncRef.current.set(note.id, { rev: fresh.rev, remote: { header: noteHeaderOf(fresh.note), items: fresh.note.items }, base: null, mine: new Map() });
+          setNoteCollab(true);
+          openReviewNoteForEditing(fresh.note);
+          onOpened?.();
+          return;
+        }
+      } catch (err: any) {
+        setNotification({ type: 'error', message: err?.message || 'Não foi possível abrir a nota. Verifique a conexão.' });
+        return;
+      } finally {
+        setCheckingNoteLock(false);
+      }
+    }
     // Níveis inferiores não editam o JSON da nota, então não disputam o lock de nota: abrem
     // direto para conferir (o admin continua travando a nota enquanto edita os dados).
     if (!isExisting || !colaboradorId || !isAdminRole) {
@@ -4920,7 +5048,7 @@ export default function Page() {
   // Libera meu lock nessa nota (fire-and-forget — não trava o fechamento da UI por causa disso).
   const releaseNoteLock = useCallback((noteId?: string) => {
     const id = noteId ?? viewingReviewNote?.id;
-    if (!id || !colaboradorId) return;
+    if (!id || !colaboradorId || noteSyncRef.current.has(id)) return; // edição simultânea não trava a nota
     supabase.from('review_notes').update({ locked_by_id: null, locked_by_name: null, locked_at: null }).eq('id', id).eq('locked_by_id', colaboradorId).then(() => {});
   }, [viewingReviewNote, colaboradorId]);
 
@@ -5043,7 +5171,7 @@ export default function Page() {
   };
   // ────────────────────────────────────────────────────────────────────────────
 
-  const applyReviewMeasure = async (idx: number, unitName: string, multStr: string): Promise<boolean> => {
+  const applyReviewMeasure = holdNote(async (idx: number, unitName: string, multStr: string): Promise<boolean> => {
     if (!viewingReviewNote) return false;
     captureSnapshot();
     const mult = parseFloat(multStr);
@@ -5081,7 +5209,7 @@ export default function Page() {
     } finally {
       setReviewSavingMeasure(false);
     }
-  };
+  });
 
   const handleReviewSaveMeasure = async () => {
     if (reviewMeasureIdx === null) return;
@@ -5155,7 +5283,7 @@ export default function Page() {
     }
   };
 
-  const handleNoteItemCreateAndLink = async () => {
+  const handleNoteItemCreateAndLink = holdNote(async () => {
     if (!noteItemNewName.trim() || linkingItemIdx === null || !viewingReviewNote) return;
     // Produto Mãe pendente já salvo na aba "Produto Mãe" (fica em item.mother_draft até o
     // produto filho existir) — captura antes de sobrescrever o item abaixo.
@@ -5284,7 +5412,7 @@ export default function Page() {
     } finally {
       setNoteItemCreating(false);
     }
-  };
+  });
 
   // Mesma busca usada na lista do modal "Vincular ao Dicionário" — reaproveitada para decidir,
   // ao clicar em "Vincular" ou no atalho de criação rápida, se o produto já existe no sistema
@@ -5326,7 +5454,7 @@ export default function Page() {
   // Aplica direto a tradução permanente já cadastrada para este item — sem abrir modal,
   // sem pedir preço (usa o que já está na coluna Preço Venda) e sem re-perguntar se quer
   // salvar como tradução permanente (ela já existe). Usado pelo raio quando já há vínculo.
-  const handleUsePermanentTranslation = async (idx: number, item: any, mappedProductId: string) => {
+  const handleUsePermanentTranslation = holdNote(async (idx: number, item: any, mappedProductId: string) => {
     if (!viewingReviewNote) return;
     const p = products.find((prod: any) => prod.id === mappedProductId);
     if (!p) { openQuickCreateOrLink(idx, item); return; } // produto removido — cai no fluxo normal
@@ -5344,7 +5472,7 @@ export default function Page() {
     setNotification(motherPackageError
       ? { type: 'error', message: `Vinculado via tradução permanente, mas houve erro ao salvar o Produto Mãe: ${motherPackageError}` }
       : { type: 'success', message: `Vinculado via tradução permanente: ${p.name}` });
-  };
+  });
 
   // Confirma o vínculo do item da nota ao produto selecionado na busca do modal "Vincular ao
   // Dicionário" (Enter no campo de preço ou botão "Vincular com este preço"). Se o código da
@@ -5367,7 +5495,7 @@ export default function Page() {
 
   // Vínculo em si — usado pelo modal "Vincular ao Dicionário" (confirmNoteItemLink) e pela
   // busca do campo Produto Vinculado do Cadastro Rápido, que vincula sem abrir o modal.
-  const linkNoteItemToProduct = async (i: number, p: any, sellPrice: number, saveTranslation: boolean, skipMotherConversion: boolean) => {
+  const linkNoteItemToProduct = holdNote(async (i: number, p: any, sellPrice: number, saveTranslation: boolean, skipMotherConversion: boolean) => {
     if (!viewingReviewNote) return;
     captureSnapshot();
     const linkItem = viewingReviewNote.items[i];
@@ -5491,7 +5619,7 @@ export default function Page() {
     } else {
       setNotification({ type: 'success', message: `Vinculado a ${p.name}.` });
     }
-  };
+  });
 
   // Botão "Vários" da coluna Identificação Interna (e do Cadastro Rápido).
   const openMultiLinkForItem = (idx: number, item: any) => {
@@ -5682,7 +5810,7 @@ export default function Page() {
 
   // Desfaz a conversão de medida deste item: volta à unidade, quantidade e preço por unidade da
   // nota. Não apaga a medida cadastrada no produto (tradução permanente) — só vale para este item.
-  const handleQuickEditRevert = async (idx: number) => {
+  const handleQuickEditRevert = holdNote(async (idx: number) => {
     if (!viewingReviewNote) return;
     const noteId = viewingReviewNote.id;
     const item = viewingReviewNote.items[idx];
@@ -5729,7 +5857,7 @@ export default function Page() {
         return { ...prev, items };
       });
     }
-  };
+  });
 
   // Mesma convenção da célula Preço Custo: grava preço = custo × multiplicador vigente.
   const handleQuickEditCost = (idx: number, cost: number) => {
@@ -5839,7 +5967,7 @@ export default function Page() {
 
   // Cria o produto direto (nome do item em minúsculas, preço de venda da linha, EAN do item)
   // e já vincula à movimentação — sem passar pela tela de criação manual.
-  const handleQuickCreateAndLink = async (idx: number) => {
+  const handleQuickCreateAndLink = holdNote(async (idx: number) => {
     if (!viewingReviewNote) return;
     const item = viewingReviewNote.items[idx];
     // Produto Mãe pendente deste item (aba "Produto Mãe") — a criação rápida também precisa
@@ -5894,7 +6022,7 @@ export default function Page() {
       setQuickCreateSubmitting(false);
       setQuickCreateConfirmIdx(null);
     }
-  };
+  });
 
   // Adiciona uma linha em branco à nota em edição (aba Produtos, situação "Registro").
   // Espelha o mesmo conjunto de arrays paralelos tratado por "Excluir produto da nota" (linha 7648+).
@@ -6017,53 +6145,8 @@ export default function Page() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewingReviewNote, viewingNoteEans, viewingNoteSkus, viewingNoteQtys, viewingNoteItemPrices, viewingNoteUnits, viewingNoteMultipliers, viewingNoteSellPrices, viewingNoteVerified, viewingNoteReviewTimestamps, viewingNoteDistribuicao, viewingNoteDistribByCompany, viewingNoteMeasureConverted, viewingNoteQtyPriceEdited, adjColumns, viewingNoteDiscrepancies, viewingNoteEanVariants, viewingNoteExtraEans, viewingNoteExtraPricing]);
 
-  // Grava a nota no banco via upsert (cria na primeira vez, atualiza depois) — usada pelo
-  // salvamento automático, pela confirmação de mudança de Situação de Entrada etc., pra nunca
-  // gravar uma nota que o usuário só abriu e fechou sem preencher nada (ver handleCreateManifestNote).
-  const persistNoteNow = useCallback(async (statusOverride?: NoteStatus) => {
-    if (!viewingReviewNote) return;
-    // Empresa é obrigatória desde a fase de Registro — sem ela não dá pra saber a qual loja
-    // o preço/estoque desta nota pertence quando ela for aprovada.
-    if (!viewingReviewNote.companyId) throw new Error(EMPRESA_REQUIRED_MSG);
-    const nextStatus = statusOverride ?? getNoteStatus(viewingReviewNote);
-    const updatedItems = buildNoteItemsForSave(nextStatus);
-    const savedSignature = noteSaveSignatureOf(viewingReviewNote, nextStatus, updatedItems);
-    const updatedVerifiedCount = viewingNoteVerified.filter(Boolean).length;
-    const status = nextStatus;
-    const approved = status === 'aprovada';
-    if (approved && countOpenFlags(updatedItems) > 0) {
-      throw new Error('Há divergências de preço/conversão em aberto. Resolva-as antes de aprovar a nota.');
-    }
-    const { error: saveError } = await supabase.from('review_notes').upsert({
-      id: viewingReviewNote.id,
-      timestamp_label: viewingReviewNote.timestamp,
-      verified_count: updatedVerifiedCount,
-      item_count: updatedItems.length,
-      items: updatedItems,
-      file_name: viewingReviewNote.fileName,
-      note_number: viewingReviewNote.noteNumber || null,
-      received_date: viewingReviewNote.receivedDate || null,
-      order_date: viewingReviewNote.orderDate || null,
-      company_id: viewingReviewNote.companyId || null,
-      supplier_id: viewingReviewNote.supplierId || null,
-      supplier_name: viewingReviewNote.supplierName || null,
-      status,
-      approved,
-      is_draft: false,
-      original_nfe_xml: viewingReviewNote.originalNfeXml || null,
-      updated_at: new Date().toISOString(),
-    });
-    if (saveError) throw saveError;
-    // Estado por item (conferência, flags, checks, falta/sobra) vai para review_note_items —
-    // o admin grava o estado que tem em tela, que já vem mesclado com a tabela.
-    await upsertNoteItemStates(viewingReviewNote.id, updatedItems.map((it: any, idx: number) => ({
-      item_idx: idx,
-      stage: it.stage ?? 'edicao',
-      discrepancy: it.discrepancy ?? null,
-      check_box: !!it.check_box,
-      check_shelf: !!it.check_shelf,
-      flags: it.flags ?? [],
-    })));
+  // Gravações que acompanham a nota (códigos adicionais do produto e preço no manifesto já enviado).
+  const syncNoteSideTables = async (note: ReviewNote, updatedItems: any[]) => {
     // Espelha os códigos adicionais digitados no item da nota para product_ean_codes —
     // sem isso o produto vinculado (item.product_id) fica com o código só dentro do JSON
     // da nota, e o desktop (que lê exclusivamente product_ean_codes) nunca enxerga o código
@@ -6109,8 +6192,8 @@ export default function Page() {
     // atualiza o manifesto, se for mais recente que o de lá ("vale o último salvo"). O Estoque
     // & Preço da loja destino só recebe esse preço na aprovação da nota, igual à loja dona.
     const extraPricingCompanyIds = Object.keys(viewingNoteExtraPricing);
-    if (viewingReviewNote.distributionStatus === 'distribuicao_enviada' && extraPricingCompanyIds.length > 0) {
-      const manifestPricing = await fetchNoteManifestPricing(viewingReviewNote.id, extraPricingCompanyIds);
+    if (note.distributionStatus === 'distribuicao_enviada' && extraPricingCompanyIds.length > 0) {
+      const manifestPricing = await fetchNoteManifestPricing(note.id, extraPricingCompanyIds);
       const manifestUpdates: PromiseLike<any>[] = [];
       for (const item of updatedItems as any[]) {
         if (!item.product_id) continue;
@@ -6128,6 +6211,349 @@ export default function Page() {
       }
       if (manifestUpdates.length > 0) await Promise.all(manifestUpdates);
     }
+  };
+
+  // ── Edição simultânea ──
+  // O que está na tela agora, no mesmo formato gravado no banco.
+  const currentNoteDoc = (statusOverride?: NoteStatus): NoteDoc | null => {
+    if (!viewingReviewNote) return null;
+    const status = statusOverride ?? getNoteStatus(viewingReviewNote);
+    return { header: noteHeaderOf(viewingReviewNote, status), items: buildNoteItemsForSave(status) };
+  };
+  const currentNoteDocRef = useRef(currentNoteDoc);
+  useLayoutEffect(() => {
+    currentNoteDocRef.current = currentNoteDoc;
+    // Nota recém-aberta: a tela do jeito que carregou é a base ("eu ainda não mudei nada").
+    const sync = viewingReviewNote ? noteSyncRef.current.get(viewingReviewNote.id) : undefined;
+    if (sync && !sync.base) sync.base = currentNoteDoc();
+  });
+
+  const [noteCollabNotices, setNoteCollabNotices] = useState<NoteCollabNotice[]>([]);
+  const pushCollabNotice = (text: string) => {
+    const id = crypto.randomUUID();
+    setNoteCollabNotices(prev => [...prev.slice(-2), { id, text }]);
+    setTimeout(() => setNoteCollabNotices(prev => prev.filter(n => n.id !== id)), 12_000);
+  };
+
+  // Põe na tela o que veio do banco, preservando o que eu mudei desde `base`.
+  const showMergedNote = (noteId: string, base: NoteDoc, remote: NoteDoc, fresh: { rev: number; byName: string | null; extra?: Partial<ReviewNote> }) => {
+    const sync = noteSyncRef.current.get(noteId);
+    if (!sync) return;
+    if (viewingReviewNoteIdRef.current !== noteId) { // já fechei: só registra
+      Object.assign(sync, { rev: fresh.rev, remote, base });
+      return;
+    }
+    flushSync(() => {}); // garante que as refs têm a última tecla digitada
+    const local = currentNoteDocRef.current();
+    const before = viewingReviewNoteRef.current;
+    if (!local || !before) return;
+    const { doc, pending } = mergeNote(base, local, remote, sync.remote, NOTE_STATE_FIELDS);
+
+    // Avisa quando trocaram um valor que EU tinha salvo nesta sessão.
+    const status = STATUS_META as Record<string, { label: string }>;
+    const show = (key: string, v: any) => key === '|status' ? (status[v]?.label ?? '—')
+      : key === '|companyId' ? (companies.find((c: any) => c.id === v)?.name ?? '—')
+      : v == null || v === '' ? 'vazio' : typeof v === 'number' ? v.toLocaleString('pt-BR', { maximumFractionDigits: 4 }) : String(v);
+    const replaced = labeledChanges(local, doc).filter(c => sync.mine.has(c.key) && sameValue(sync.mine.get(c.key), c.from));
+    replaced.forEach(c => sync.mine.delete(c.key));
+    if (replaced.length > 0) {
+      const c = replaced[0];
+      const more = replaced.length > 1 ? ` (e mais ${replaced.length - 1} ${replaced.length === 2 ? 'campo seu' : 'campos seus'})` : '';
+      pushCollabNotice(`${fresh.byName || 'Outra pessoa'} alterou ${c.label}${c.item ? ` de "${c.item.slice(0, 40)}"` : ''}: ${show(c.key, c.from)} → ${show(c.key, c.to)}${more}`);
+    }
+    if (!sameValue(local.header.status, doc.header.status) && !replaced.some(c => c.key === '|status')) {
+      pushCollabNotice(`${fresh.byName || 'Outra pessoa'} mudou a situação da nota para "${show('|status', doc.header.status)}".`);
+    }
+
+    const changed = !sameDoc(local, doc);
+    if (changed || fresh.extra) {
+      const h = doc.header;
+      const next: ReviewNote = {
+        ...before, ...fresh.extra,
+        fileName: h.fileName ?? '', noteNumber: h.noteNumber ?? undefined, receivedDate: h.receivedDate ?? undefined,
+        orderDate: h.orderDate ?? undefined, companyId: h.companyId ?? null, supplierId: h.supplierId ?? null,
+        supplierName: h.supplierName ?? undefined, originalNfeXml: h.originalNfeXml ?? null,
+        status: h.status, approved: h.status === 'aprovada',
+        items: changed ? doc.items : before.items, itemCount: doc.items.length,
+      };
+      flushSync(() => {
+        setViewingReviewNote(next);
+        if (!changed) return;
+        loadNoteArrays(next);
+        // Janelas e menus abertos seguem o item deles, mesmo que a linha tenha mudado de lugar.
+        const uids = before.items.map((it: any) => it.uid);
+        const moved = new Map(doc.items.map((it, i) => [it.uid, i]));
+        if (uids.length !== doc.items.length || uids.some((u: string, i: number) => moved.get(u) !== i)) {
+          const follow = (idx: number | null) => (idx === null ? null : moved.get(uids[idx]) ?? null);
+          [setQuickEditIdx, setLinkingItemIdx, setQuickCreateConfirmIdx, setMultiLinkItemIdx, setDistribModalIdx, setViewingDistribDropdownIdx,
+            setDiscrepancyModalIdx, setReviewFocusedRowIdx, setDeleteConfirmIdx, setReviewUnitMenuIdx, setReviewLoadingUnitIdx, setReviewMeasureIdx,
+            setTranslationChoiceIdx].forEach(set => set(follow));
+          setNoteLabelPicker(prev => prev && new Set([...prev].map(i => follow(i)).filter((i): i is number => i !== null)));
+          const qb = quickEditBaseRef.current;
+          const qi = qb ? follow(qb.idx) : null;
+          quickEditBaseRef.current = qb && qi !== null ? { ...qb, idx: qi } : null;
+        }
+        // Preços já carregados das outras lojas.
+        setViewingNoteExtraPricing(prev => Object.fromEntries(Object.keys(prev).map(cid => {
+          const col = doc.items.map(it => it.pricingByCompany?.[cid] ?? {});
+          return [cid, {
+            sellPrices: col.map(c => c.precoVenda ?? undefined), verified: col.map(c => c.ok ?? false),
+            reviewTimestamps: col.map(c => c.revisao ?? null), priceTimestamps: col.map(c => c.precoAt ?? null),
+          }];
+        })));
+      });
+      if (changed) {
+        // Desfazer guardava a nota inteira: voltar um passo apagaria o que o outro fez.
+        resetNoteHistory();
+        setTimeout(() => captureSnapshotRef.current(), 0);
+      }
+    }
+    // Nova base = a tela como ficou, menos o que ainda é só meu (continua pendente de gravar).
+    const after = currentNoteDocRef.current() ?? doc;
+    const mineOnly = new Map<string, Set<string>>();
+    pending.forEach(e => mineOnly.set(e.uid, (mineOnly.get(e.uid) ?? new Set()).add(e.field)));
+    const theirs = new Map(remote.items.map(it => [it.uid, it]));
+    const remoteAdj = remote.items[0]?.adj_columns_full;
+    const baseItems = after.items
+      .filter(it => theirs.has(it.uid))
+      .map(it => {
+        const out = { ...it };
+        mineOnly.get(it.uid)?.forEach(f => { if (f !== '__adj') out[f] = theirs.get(it.uid)![f]; });
+        delete out.adj_columns_full;
+        return out;
+      });
+    const adjPending = !sameValue(after.items[0]?.adj_columns_full ?? [], remoteAdj ?? []) && !!remoteAdj;
+    if (baseItems[0]) {
+      const kept = after.items.filter(it => theirs.has(it.uid)).map(it => after.items.indexOf(it));
+      const cols = adjPending ? remoteAdj.map((c: any) => ({ ...c, items: baseItems.map(it => c.items?.[remote.items.findIndex(r => r.uid === it.uid)] ?? '') }))
+        : (after.items[0]?.adj_columns_full ?? []).map((c: any) => ({ ...c, items: kept.map(i => c.items?.[i] ?? '') }));
+      baseItems[0].adj_columns_full = cols;
+    }
+    const baseHeader = Object.fromEntries(Object.keys(after.header).map(k => [k, sameValue(after.header[k], remote.header[k]) ? after.header[k] : remote.header[k]]));
+    // Linha que eu excluí e o banco ainda tem precisa continuar na base, senão ela voltaria.
+    const goneLocally = remote.items.filter(it => !doc.items.some(d => d.uid === it.uid));
+    Object.assign(sync, { rev: fresh.rev, remote, base: { header: baseHeader, items: [...baseItems, ...goneLocally] } });
+    noteSavedSignatureRef.current = {
+      noteId, signature: sameDoc(after, sync.base!) ? currentNoteSaveSignatureRef.current() : null,
+    };
+  };
+  const showMergedNoteRef = useRef(showMergedNote);
+  useLayoutEffect(() => { showMergedNoteRef.current = showMergedNote; });
+
+  // Grava só se ninguém salvou desde a última leitura; senão junta e tenta de novo.
+  const persistNoteMerged = async (sync: NoteSync, statusOverride?: NoteStatus): Promise<ReviewNote | undefined> => {
+    const note = viewingReviewNote!;
+    const snapshot = currentNoteDoc(statusOverride)!;
+    const screen = currentNoteDoc()!; // a tela ainda mostra a situação antiga até a gravação voltar
+    const base = sync.base ?? snapshot;
+    let current = { rev: sync.rev, doc: sync.remote, extra: undefined as Partial<ReviewNote> | undefined, byName: null as string | null };
+    let merged: NoteDoc | null = null;
+    let wrote = false;
+    for (let attempt = 0; !wrote; attempt++) {
+      if (attempt >= 12) throw new Error('Muita gente salvando ao mesmo tempo. Tentando de novo em instantes.');
+      merged = mergeNote(base, snapshot, current.doc, sync.remote, NOTE_STATE_FIELDS).doc;
+      const status = merged.header.status as NoteStatus;
+      if (!merged.header.companyId) throw new Error(EMPRESA_REQUIRED_MSG);
+      if (status === 'aprovada' && countOpenFlags(merged.items) > 0) {
+        throw new Error('Há divergências de preço/conversão em aberto. Resolva-as antes de aprovar a nota.');
+      }
+      const h = merged.header;
+      if (sameDoc(merged, current.doc) && current.extra) break; // o outro já gravou exatamente isto
+      const { data: row, error } = await supabase.from('review_notes').update({
+        rev: current.rev + 1, rev_by_name: colaboradorNome || null,
+        verified_count: merged.items.filter(it => it.verified).length, item_count: merged.items.length, items: merged.items,
+        file_name: h.fileName, note_number: h.noteNumber, received_date: h.receivedDate, order_date: h.orderDate,
+        company_id: h.companyId, supplier_id: h.supplierId, supplier_name: h.supplierName, original_nfe_xml: h.originalNfeXml,
+        status, approved: status === 'aprovada', is_draft: false, updated_at: new Date().toISOString(),
+      }).eq('id', note.id).eq('rev', current.rev).select('rev').maybeSingle();
+      if (error) throw error;
+      if (row) { wrote = true; current = { ...current, rev: Number(row.rev) }; break; }
+      const fresh = await fetchNoteFresh(note.id);
+      if (!fresh || fresh.rev === null) throw new Error('Esta nota foi excluída por outra pessoa.');
+      current = { rev: fresh.rev, byName: fresh.byName, extra: { distributionStatus: fresh.note.distributionStatus, distributionSentAt: fresh.note.distributionSentAt,
+        distributionSentByName: fresh.note.distributionSentByName, stockAppliedAt: fresh.note.stockAppliedAt, stockAppliedCompanies: fresh.note.stockAppliedCompanies },
+        doc: { header: noteHeaderOf(fresh.note), items: fresh.note.items } };
+      if (attempt > 1) await new Promise(r => setTimeout(r, 50 + Math.random() * 250));
+    }
+    const saved = merged!;
+    const status = saved.header.status as NoteStatus;
+
+    // Estado por item: só as linhas que eu mudei (ou que trocaram de posição) — regravar todas
+    // passaria por cima da conferência que outra pessoa acabou de marcar.
+    const baseByUid = new Map(base.items.map((it, i) => [it.uid, { it, i }]));
+    const mineByUid = new Map(snapshot.items.map(it => [it.uid, it]));
+    const rows = saved.items.flatMap((it, idx) => {
+      const old = baseByUid.get(it.uid), mine = mineByUid.get(it.uid);
+      if (!mine || (old && old.i === idx && NOTE_STATE_FIELDS.every(f => sameValue(old.it[f], mine[f])))) return [];
+      return [{
+        item_idx: idx, stage: it.stage ?? 'edicao', discrepancy: it.discrepancy ?? null, check_box: !!it.check_box,
+        check_shelf: !!it.check_shelf, flags: it.flags ?? [],
+      }];
+    });
+    await upsertNoteItemStates(note.id, rows);
+
+    // Lembra o que eu gravei, para avisar se alguém trocar depois.
+    labeledChanges(base, snapshot).forEach(c => sync.mine.set(c.key, c.to));
+
+    const nextNote: ReviewNote = {
+      ...note, ...current.extra,
+      fileName: saved.header.fileName ?? '', noteNumber: saved.header.noteNumber ?? undefined, receivedDate: saved.header.receivedDate ?? undefined,
+      orderDate: saved.header.orderDate ?? undefined, companyId: saved.header.companyId, supplierId: saved.header.supplierId,
+      supplierName: saved.header.supplierName ?? undefined, originalNfeXml: saved.header.originalNfeXml ?? null,
+      items: saved.items, itemCount: saved.items.length, verifiedCount: saved.items.filter(it => it.verified).length, status, approved: status === 'aprovada',
+    };
+    await waitNoteFree();
+    showMergedNoteRef.current(note.id, screen, saved, { rev: current.rev, byName: current.byName, extra: current.extra });
+    setReviewNotes(prev => prev.some(n => n.id === nextNote.id) ? prev.map(n => (n.id === nextNote.id ? { ...n, ...nextNote } : n)) : [nextNote, ...prev]);
+    if (wrote) noteChannelsRef.current.get(note.id)?.send({ type: 'broadcast', event: 'saved', payload: { rev: current.rev } });
+
+    await syncNoteSideTables(nextNote, saved.items);
+    if (status === 'aprovada') await applyNoteToCompanyStock(nextNote, true);
+    return nextNote;
+  };
+
+  // Busca e mostra o que os outros gravaram (passa pela mesma fila das minhas gravações).
+  const pullNote = useCallback((noteId: string) => {
+    const run = notePersistQueueRef.current.then(async () => {
+      const sync = noteSyncRef.current.get(noteId);
+      if (!sync || viewingReviewNoteIdRef.current !== noteId) return;
+      const { data: head, error } = await supabase.from('review_notes').select('rev').eq('id', noteId).maybeSingle();
+      if (error) return; // sem conexão: a próxima verificação tenta de novo
+      if (head && Number(head.rev) === sync.rev) return;
+      const fresh = head ? await fetchNoteFreshRef.current(noteId) : null;
+      if (!fresh || fresh.rev === null) {
+        if (viewingReviewNoteIdRef.current !== noteId) return;
+        noteSyncRef.current.delete(noteId);
+        setReviewNotes(prev => prev.filter(n => n.id !== noteId));
+        setViewingReviewNote(null);
+        setShowMobileNoteView(false);
+        setNotification({ type: 'error', message: 'Esta nota foi excluída por outra pessoa.' });
+        return;
+      }
+      await waitNoteFree();
+      const n = fresh.note;
+      showMergedNoteRef.current(noteId, sync.base ?? sync.remote, { header: noteHeaderOf(n), items: n.items }, {
+        rev: fresh.rev, byName: fresh.byName,
+        extra: { distributionStatus: n.distributionStatus, distributionSentAt: n.distributionSentAt, distributionSentByName: n.distributionSentByName, stockAppliedAt: n.stockAppliedAt, stockAppliedCompanies: n.stockAppliedCompanies },
+      });
+      setReviewNotes(prev => prev.map(x => (x.id === noteId ? n : x)));
+    });
+    notePersistQueueRef.current = run.catch(err => { console.error('[nota] sincronização', err); });
+  }, [setViewingReviewNote]);
+  const fetchNoteFreshRef = useRef(fetchNoteFresh);
+  useLayoutEffect(() => { fetchNoteFreshRef.current = fetchNoteFresh; });
+
+  // Canal da nota: quem está nela (presença) e "acabei de salvar". O conteúdo nunca trafega no
+  // canal — quem recebe o aviso relê do banco. A checagem periódica cobre aviso perdido.
+  const noteChannelsRef = useRef<Map<string, ReturnType<typeof supabase.channel>>>(new Map());
+  const noteClientId = useRef<string>('');
+  const [notePeers, setNotePeers] = useState<NotePeer[]>([]);
+  useEffect(() => {
+    if (!noteCollab || !viewingReviewNoteId) return;
+    const noteId = viewingReviewNoteId;
+    if (!noteClientId.current) noteClientId.current = crypto.randomUUID();
+    const me = noteClientId.current;
+    let itemUid: string | null = null;
+    let joined = false;
+    const channel = supabase.channel(`note-collab-${noteId}`, { config: { presence: { key: me } } });
+    noteChannelsRef.current.set(noteId, channel);
+    const announce = () => { if (joined) void channel.track({ name: colaboradorNome || 'Usuário', itemUid }); };
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState() as Record<string, any[]>;
+        setNotePeers(Object.entries(state).filter(([key]) => key !== me).map(([clientId, metas]) => {
+          const last = metas[metas.length - 1] ?? {};
+          return { clientId, name: String(last.name || 'Usuário'), itemUid: last.itemUid ?? null };
+        }));
+      })
+      .on('broadcast', { event: 'saved' }, () => pullNote(noteId))
+      .subscribe(st => {
+        joined = st === 'SUBSCRIBED';
+        if (joined) { announce(); pullNote(noteId); }
+      });
+    // Linha da tabela em que estou digitando.
+    const onFocus = (e: FocusEvent) => {
+      const row = (e.target as HTMLElement | null)?.closest?.('[data-nav-table="review-note"]')?.getAttribute('data-nav-row');
+      const uid = row != null ? (viewingReviewNoteRef.current?.items[Number(row)]?.uid ?? null) : null;
+      if (uid && uid !== itemUid) { itemUid = uid; announce(); }
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') pullNote(noteId); };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    const poll = setInterval(() => { pullNote(noteId); if (noteAutoSaveEnabledRef.current) runNoteAutoSaveRef.current(); }, NOTE_REV_POLL_MS);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(poll);
+      setNotePeers([]);
+      void channel.untrack();
+      // A gravação do fechamento ainda usa o canal para avisar os outros.
+      void notePersistQueueRef.current.then(() => {
+        if (noteChannelsRef.current.get(noteId) === channel) noteChannelsRef.current.delete(noteId);
+        void supabase.removeChannel(channel);
+      });
+    };
+  }, [noteCollab, viewingReviewNoteId, colaboradorNome, pullNote]);
+
+  // Grava a nota no banco via upsert (cria na primeira vez, atualiza depois) — usada pelo
+  // salvamento automático, pela confirmação de mudança de Situação de Entrada etc., pra nunca
+  // gravar uma nota que o usuário só abriu e fechou sem preencher nada (ver handleCreateManifestNote).
+  const persistNoteNow = useCallback(async (statusOverride?: NoteStatus): Promise<ReviewNote | undefined> => {
+    if (!viewingReviewNote) return;
+    const sync = noteSyncRef.current.get(viewingReviewNote.id);
+    if (sync) return persistNoteMerged(sync, statusOverride);
+    // Empresa é obrigatória desde a fase de Registro — sem ela não dá pra saber a qual loja
+    // o preço/estoque desta nota pertence quando ela for aprovada.
+    if (!viewingReviewNote.companyId) throw new Error(EMPRESA_REQUIRED_MSG);
+    const nextStatus = statusOverride ?? getNoteStatus(viewingReviewNote);
+    const updatedItems = buildNoteItemsForSave(nextStatus);
+    const savedSignature = noteSaveSignatureOf(viewingReviewNote, nextStatus, updatedItems);
+    const updatedVerifiedCount = viewingNoteVerified.filter(Boolean).length;
+    const status = nextStatus;
+    const approved = status === 'aprovada';
+    if (approved && countOpenFlags(updatedItems) > 0) {
+      throw new Error('Há divergências de preço/conversão em aberto. Resolva-as antes de aprovar a nota.');
+    }
+    const { data: savedRow, error: saveError } = await supabase.from('review_notes').upsert({
+      id: viewingReviewNote.id,
+      timestamp_label: viewingReviewNote.timestamp,
+      verified_count: updatedVerifiedCount,
+      item_count: updatedItems.length,
+      items: updatedItems,
+      file_name: viewingReviewNote.fileName,
+      note_number: viewingReviewNote.noteNumber || null,
+      received_date: viewingReviewNote.receivedDate || null,
+      order_date: viewingReviewNote.orderDate || null,
+      company_id: viewingReviewNote.companyId || null,
+      supplier_id: viewingReviewNote.supplierId || null,
+      supplier_name: viewingReviewNote.supplierName || null,
+      status,
+      approved,
+      is_draft: false,
+      original_nfe_xml: viewingReviewNote.originalNfeXml || null,
+      updated_at: new Date().toISOString(),
+    }).select('*').single();
+    if (saveError) {
+      // Nota nova cuja 1ª gravação chegou ao banco mas a resposta se perdeu: continua a partir dela.
+      const fresh = reviewNotes.some(n => n.id === viewingReviewNote.id) ? null : await fetchNoteFresh(viewingReviewNote.id).catch(() => null);
+      if (!fresh || fresh.rev === null) throw saveError;
+      const remote: NoteDoc = { header: noteHeaderOf(fresh.note), items: fresh.note.items };
+      const recovered: NoteSync = { rev: fresh.rev, remote, base: remote, mine: new Map() };
+      noteSyncRef.current.set(viewingReviewNote.id, recovered);
+      if (viewingReviewNoteIdRef.current === viewingReviewNote.id) setNoteCollab(true);
+      return persistNoteMerged(recovered, statusOverride);
+    }
+    // Estado por item (conferência, flags, checks, falta/sobra) vai para review_note_items —
+    // o admin grava o estado que tem em tela, que já vem mesclado com a tabela.
+    await upsertNoteItemStates(viewingReviewNote.id, updatedItems.map((it: any, idx: number) => ({
+      item_idx: idx,
+      stage: it.stage ?? 'edicao',
+      discrepancy: it.discrepancy ?? null,
+      check_box: !!it.check_box,
+      check_shelf: !!it.check_shelf,
+      flags: it.flags ?? [],
+    })));
+    await syncNoteSideTables(viewingReviewNote, updatedItems);
     const nextNote: ReviewNote = {
       ...viewingReviewNote, items: updatedItems, verifiedCount: updatedVerifiedCount, itemCount: updatedItems.length, status, approved,
     };
@@ -6153,18 +6579,31 @@ export default function Page() {
       return { ...prev, items, verifiedCount: updatedVerifiedCount, itemCount: items.length, status, approved };
     });
     noteSavedSignatureRef.current = { noteId: nextNote.id, signature: savedSignature };
+    // Nota nova, primeira gravação: a partir daqui ela já existe para os outros também.
+    if (typeof (savedRow as any)?.rev === 'number') {
+      const doc: NoteDoc = { header: noteHeaderOf(viewingReviewNote, status), items: updatedItems };
+      noteSyncRef.current.set(nextNote.id, { rev: (savedRow as any).rev, remote: doc, base: doc, mine: new Map() });
+      if (viewingReviewNoteIdRef.current === nextNote.id) setNoteCollab(true);
+    }
+    return nextNote;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewingReviewNote, viewingNoteVerified, viewingNoteExtraPricing, buildNoteItemsForSave, applyNoteToCompanyStock]);
+  }, [viewingReviewNote, viewingNoteVerified, viewingNoteExtraPricing, buildNoteItemsForSave, applyNoteToCompanyStock, colaboradorNome, reviewNotes]);
+  const persistNoteNowRef = useRef(persistNoteNow);
+  useLayoutEffect(() => { persistNoteNowRef.current = persistNoteNow; }, [persistNoteNow]);
 
   // Toda gravação da nota passa por esta fila: uma de cada vez, na ordem em que foram pedidas.
   // Com o salvamento automático, a gravação por edição, a do fechamento e a da mudança de
   // Situação podem se sobrepor — duas aprovações simultâneas leriam "estoque ainda não somado"
   // ao mesmo tempo e somariam duas vezes.
-  const persistNote = useCallback((statusOverride?: NoteStatus): Promise<void> => {
-    const run = notePersistQueueRef.current.then(() => persistNoteNow(statusOverride));
+  const persistNote = useCallback((statusOverride?: NoteStatus): Promise<ReviewNote | undefined> => {
+    const noteId = viewingReviewNote?.id;
+    // Na vez dela na fila, usa a tela como está agora (a gravação anterior pode ter trazido a
+    // edição de outra pessoa). Nota já fechada: usa a tela do momento em que fechou.
+    const run = notePersistQueueRef.current.then(() =>
+      (noteId && viewingReviewNoteIdRef.current === noteId ? persistNoteNowRef.current : persistNoteNow)(statusOverride));
     notePersistQueueRef.current = run.catch(() => {});
     return run;
-  }, [persistNoteNow]);
+  }, [persistNoteNow, viewingReviewNote?.id]);
 
   // "O que está na tela" no mesmo formato da assinatura gravada por persistNoteNow — se forem
   // iguais, não há nada novo para salvar.
@@ -6237,11 +6676,13 @@ export default function Page() {
   // grava o JSON da nota (níveis inferiores gravam só o estado por item), igual ao lock.
   const [noteAutoSave, setNoteAutoSave] = useState<NoteAutoSaveState>({ kind: 'idle' });
   const noteAutoSaveEnabled = !!viewingReviewNote && !!colaboradorId && !noteLockBlockedBy && isAdminRole;
+  const noteAutoSaveEnabledRef = useRef(noteAutoSaveEnabled);
+  useLayoutEffect(() => { noteAutoSaveEnabledRef.current = noteAutoSaveEnabled; }, [noteAutoSaveEnabled]);
   // Refs pra sempre usar a versão mais recente sem recriar timers a cada tecla digitada.
   const persistNoteRef = useRef(persistNote);
   useEffect(() => { persistNoteRef.current = persistNote; }, [persistNote]);
   const currentNoteSaveSignatureRef = useRef(currentNoteSaveSignature);
-  useEffect(() => { currentNoteSaveSignatureRef.current = currentNoteSaveSignature; }, [currentNoteSaveSignature]);
+  useLayoutEffect(() => { currentNoteSaveSignatureRef.current = currentNoteSaveSignature; }, [currentNoteSaveSignature]);
 
   // Grava só se o que está na tela mudou desde a última gravação.
   const runNoteAutoSave = useCallback(async () => {
@@ -6292,7 +6733,7 @@ export default function Page() {
   // Heartbeat (renova meu lock) enquanto a nota estiver aberta. Aproveita o mesmo timer pra
   // tentar de novo uma gravação automática que tenha falhado (só grava se houver pendência).
   useEffect(() => {
-    if (!viewingReviewNote || !colaboradorId || noteLockBlockedBy || !isAdminRole) return;
+    if (!viewingReviewNote || !colaboradorId || noteLockBlockedBy || !isAdminRole || noteCollab) return;
     const noteId = viewingReviewNote.id;
     const tick = () => {
       supabase.from('review_notes').update({ locked_at: new Date().toISOString() }).eq('id', noteId).eq('locked_by_id', colaboradorId).then(() => {});
@@ -6300,7 +6741,7 @@ export default function Page() {
     };
     const intervalId = setInterval(tick, NOTE_LOCK_HEARTBEAT_MS);
     return () => clearInterval(intervalId);
-  }, [viewingReviewNote?.id, colaboradorId, noteLockBlockedBy, isAdminRole]);
+  }, [viewingReviewNote?.id, colaboradorId, noteLockBlockedBy, isAdminRole, noteCollab]);
 
   // Libera o lock com navigator.sendBeacon se a aba fechar/atualizar — um fetch normal
   // pode ser cancelado nesse momento, o beacon é a única forma confiável de garantir o
@@ -6308,10 +6749,10 @@ export default function Page() {
   const noteLockBeaconInfoRef = useRef<{ noteId: string | null; colaboradorId: string | null }>({ noteId: null, colaboradorId: null });
   useEffect(() => {
     noteLockBeaconInfoRef.current = {
-      noteId: (viewingReviewNote && !noteLockBlockedBy) ? viewingReviewNote.id : null,
+      noteId: (viewingReviewNote && !noteLockBlockedBy && !noteCollab) ? viewingReviewNote.id : null,
       colaboradorId,
     };
-  }, [viewingReviewNote, colaboradorId, noteLockBlockedBy]);
+  }, [viewingReviewNote, colaboradorId, noteLockBlockedBy, noteCollab]);
   useEffect(() => {
     const releaseViaBeacon = () => {
       const { noteId, colaboradorId: cid } = noteLockBeaconInfoRef.current;
@@ -11577,6 +12018,8 @@ export default function Page() {
         )}
       </AnimatePresence>
 
+      <NoteCollabNotices notices={noteCollabNotices} onDismiss={id => setNoteCollabNotices(prev => prev.filter(n => n.id !== id))} />
+
       {/* Ver Nota de Revisão (leitura) */}
       <AnimatePresence>
         {viewingReviewNote && (
@@ -11715,6 +12158,7 @@ export default function Page() {
                   {viewingReviewNote.accessKey || ''}
                 </span>
                 <div className="flex items-center gap-2.5 self-center shrink-0">
+                  <NotePeers peers={notePeers} items={viewingReviewNote.items} />
                   {(() => {
                     const noteStatus = getNoteStatus(viewingReviewNote);
                     const meta = STATUS_META[noteStatus];

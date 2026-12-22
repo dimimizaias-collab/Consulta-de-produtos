@@ -339,13 +339,22 @@ export function DistributionManifestModal({
     }
     // Linha da nota de origem — só se ela ainda estiver sem produto (não sobrescreve outro vínculo)
     if (vincularNota && sourceNoteId && it.sourceIdx != null) {
-      const { data: nota } = await supabase.from('review_notes').select('items').eq('id', sourceNoteId).maybeSingle();
+      // Com edição simultânea ligada a nota tem `rev`: só grava se ninguém salvou no meio; senão relê.
+      for (let tentativa = 0; tentativa < 8; tentativa++) {
+      const { data: nota } = await supabase.from('review_notes').select('*').eq('id', sourceNoteId).maybeSingle();
       const notaItens = [...((nota?.items as any[]) ?? [])];
       const linha = notaItens[it.sourceIdx];
       if (linha && !linha.product_id) {
         notaItens[it.sourceIdx] = { ...linha, product_id: p.id, name: p.name, sku: p.sku || linha.sku, ean: p.ean || linha.ean, status_translation: 'Identificado (SKU/EAN)' };
-        await supabase.from('review_notes').update({ items: notaItens }).eq('id', sourceNoteId);
+        const rev = typeof nota?.rev === 'number' ? nota.rev : null;
+        let gravacao = supabase.from('review_notes').update(rev === null ? { items: notaItens } : { items: notaItens, rev: rev + 1 }).eq('id', sourceNoteId);
+        if (rev !== null) gravacao = gravacao.eq('rev', rev);
+        const { data: gravou, error: erroNota } = await gravacao.select('id');
+        if (erroNota) throw new Error(erroNota.message);
+        if (rev !== null && !gravou?.length) continue;
         setSourceNote(prev => prev ? { ...prev, items: notaItens } : prev);
+      }
+      break;
       }
     }
     const atualizado: ManifestItem = {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle, AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, Boxes, Calendar, Camera, CheckCircle2,
@@ -8,6 +8,7 @@ import {
   List, Keyboard, Minus, Package, Pencil, Plus, Ruler, Save, Search, ShieldCheck, Trash2, X, Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { holdNote } from '@/lib/noteMerge';
 import { NoteAutoSaveStatus, type NoteAutoSaveState } from '@/components/shared/NoteAutoSaveStatus';
 import { getNoteStatus, STATUS_META, StatusIcon, type ReviewNote, type NoteStatus } from '@/components/requests/LogisticsCenter';
 import { EanProblemButton, type EanProblem } from '@/components/shared/EanProblemButton';
@@ -863,7 +864,7 @@ export function MobileNoteView({
     setScannerOpen(false);
   }
 
-  async function handleLinkProduct(product: any) {
+  const handleLinkProduct = holdNote(async (product: any) => {
     // Produto Mãe pendente deste item (aba "Produto Mãe") — vincular a um produto JÁ EXISTENTE
     // também precisa gravar a embalagem de vez, senão o rascunho fica órfão (ver mesmo
     // comportamento em confirmNoteItemLink/app/page.tsx).
@@ -936,11 +937,11 @@ export function MobileNoteView({
     }
     setLinkError('');
     setLinkingPanel(false);
-  }
+  });
 
   // Cria o produto filho com nome/EAN informados pelo usuário no painel (editáveis, para não
   // colidir com o que foi digitado no rascunho do Produto Mãe) e já vincula ao item da nota.
-  async function handleCreateAndLink(nameInput: string, eanInput: string) {
+  const handleCreateAndLink = holdNote(async (nameInput: string, eanInput: string) => {
     const item = items[activeIdx];
     const pendingMotherDraft: MotherPackageDraft | null = item?.mother_draft || null;
     const name = (nameInput || item.original_description || item.description || '').trim().toLowerCase();
@@ -982,7 +983,7 @@ export function MobileNoteView({
     } finally {
       setLinkCreating(false);
     }
-  }
+  });
 
   function openProductEdit() {
     const item = items[activeIdx];
@@ -996,7 +997,7 @@ export function MobileNoteView({
 
   // Corrige diretamente o cadastro do produto vinculado (nome/SKU/EAN) — inclusive o EAN
   // gravado errado no filho pelo antigo atalho de criação rápida sem edição.
-  async function handleSaveProductEdit() {
+  const handleSaveProductEdit = holdNote(async () => {
     const item = items[activeIdx];
     if (!item?.product_id) return;
     const name = productEditName.trim();
@@ -1025,9 +1026,20 @@ export function MobileNoteView({
     } finally {
       setProductEditSaving(false);
     }
-  }
+  });
 
   const activeItem = items[activeIdx];
+
+  // Outra pessoa incluiu/excluiu linhas: continua no mesmo item, não na mesma posição.
+  const followRef = useRef<{ idx: number; uid: string | undefined }>({ idx: activeIdx, uid: undefined });
+  useLayoutEffect(() => {
+    const last = followRef.current;
+    if (last.idx === activeIdx && last.uid && items[activeIdx]?.uid !== last.uid) {
+      const pos = items.findIndex((it: any) => it.uid === last.uid);
+      if (pos >= 0) { followRef.current = { idx: pos, uid: last.uid }; setActiveIdx(pos); return; }
+    }
+    followRef.current = { idx: activeIdx, uid: items[activeIdx]?.uid };
+  }, [items, activeIdx]);
 
   // ─── Produto Mãe pendente / Falta-Sobra — gravados direto no item (item.mother_draft /
   // item.discrepancy), igual ao desktop, então a aprovação da nota (que já lê os dois campos
