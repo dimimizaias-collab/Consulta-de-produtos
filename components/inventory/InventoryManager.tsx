@@ -23,6 +23,7 @@ import { LabelPrintModal, type PrintQueueSubmission } from './LabelPrintModal';
 import type { LabelInfoConfig, ProductCadastroPatch } from './LabelInfoModal';
 import { PlacaPrintModal } from './PlacaPrintModal';
 import { EstoqueManager } from './estoque/EstoqueManager';
+import type { BoxPrintRequestConfig } from './estoque/boxLabel';
 import { motion, AnimatePresence } from 'motion/react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
@@ -68,6 +69,8 @@ interface InventoryManagerProps {
   onPrintQueueSaved?: (requestId: string, payload: PrintQueueSubmission) => Promise<void> | void;
   onSendPrintQueue?: (payload: PrintQueueSubmission) => Promise<void> | void;
   onProductUpdated?: (productId: string, patch: ProductCadastroPatch) => void;
+  // "Pedir impressão" da etiqueta da caixa (aba Estoque).
+  boxPrintRequest?: BoxPrintRequestConfig;
 }
 
 export function InventoryManager({
@@ -93,6 +96,7 @@ export function InventoryManager({
   onPrintQueueSaved,
   onSendPrintQueue,
   onProductUpdated,
+  boxPrintRequest,
 }: InventoryManagerProps) {
   const { isMobileView, toggleMode } = useViewMode();
   const [activeInventoryTab, setActiveInventoryTab] = useState<'produtos' | 'estoque'>('produtos');
@@ -329,7 +333,7 @@ export function InventoryManager({
 
       {/* Estoque tab content */}
       {activeInventoryTab === 'estoque' && (
-        <EstoqueManager products={products} />
+        <EstoqueManager products={products} boxPrintRequest={boxPrintRequest} />
       )}
 
       {/* Produtos tab content */}

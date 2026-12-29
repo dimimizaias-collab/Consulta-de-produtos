@@ -44,6 +44,8 @@ import { EanProblemButton, type EanProblem } from '@/components/shared/EanProble
 import { EanCodesEditor, type EanCodeEntry } from '@/components/shared/EanCodesEditor';
 import { MotherProductsTab } from '@/components/inventory/MotherProductsTab';
 import { ProductBoxesTab } from '@/components/inventory/estoque/ProductBoxesTab';
+import { BoxPrintQueueModal } from '@/components/inventory/estoque/BoxPrintQueueModal';
+import { BOX_LABEL_TEMPLATE, BOX_LABEL_TITLE, type BoxPrintItem, type BoxPrintSubmission } from '@/components/inventory/estoque/boxLabel';
 import { MotherProductModal, saveMotherPackage, type MotherPackageDraft } from '@/components/inventory/MotherProductModal';
 import { AddManufacturerModal } from '@/components/manufacturers/AddManufacturerModal';
 import { maskCnpj } from '@/lib/masks';
@@ -661,6 +663,8 @@ export default function Page() {
   const [showMobileBulkTable, setShowMobileBulkTable] = useState(false);
   const [showMobileTaskPage, setShowMobileTaskPage] = useState(false);
   const [showFilaImpressaoModal, setShowFilaImpressaoModal] = useState(false);
+  // Pedido de etiquetas de caixa aberto a partir de Requisições (o conteúdo sai de `requests`).
+  const [boxPrintRequestId, setBoxPrintRequestId] = useState<string | null>(null);
   const [printQueuePreload, setPrintQueuePreload] = useState<{
     requestId: string;
     template: 'gondola' | 'gondola70x30' | 'produto' | 'produto40x20';
@@ -2233,22 +2237,31 @@ export default function Page() {
   // requested_changes.solicitations — um registro por pedido feito, mesmo com o cartão juntando
   // vários. Cada usuário marcado recebe um aviso (notifications, recipient_id) que chega na hora
   // pelo Realtime; quem pediu é avisado quando o pedido for impresso (handlePrintQueuePrinted).
-  const handleSendPrintQueue = async (payload: PrintQueueSubmission, meta?: { assignees: PrintRequestUser[] }) => {
-    const assignees = meta?.assignees ?? [];
+  const sendPrintRequest = async <T extends { name: string; qty: number }>(
+    { template, templateLabel, noun, companyId, items: newItems, sameItem, refreshMerged }: {
+      template: string;
+      templateLabel: string;
+      /** Plural usado nos avisos: "3 produtos" / "3 caixas". */
+      noun: string;
+      companyId?: string | null;
+      items: T[];
+      sameItem: (a: T, b: T) => boolean;
+      /** Ao somar num item já pendente, troca os dados dele pelos do pedido novo. */
+      refreshMerged?: boolean;
+    },
+    assignees: PrintRequestUser[] = [],
+  ) => {
     const solicitation: PrintSolicitation = {
       id: crypto.randomUUID(),
       at: new Date().toISOString(),
       by_id: colaboradorId || null,
       by_name: colaboradorNome || null,
       to: assignees.map(u => ({ id: u.id, name: u.nome })),
-      items: payload.items.map(it => ({ name: it.name, qty: it.qty })),
+      items: newItems.map(it => ({ name: it.name, qty: it.qty })),
     };
     try {
-      const sameItem = (a: PrintQueueItem, b: PrintQueueItem) =>
-        a.product_id === b.product_id && a.size === b.size && a.name === b.name && a.sku === b.sku && a.ean === b.ean
-        && (a.price_override ?? null) === (b.price_override ?? null) && (a.price_unit ?? null) === (b.price_unit ?? null);
-      const countOf = (items: PrintQueueItem[]) => items.reduce((acc, item) => acc + (item.qty || 0), 0);
-      const companyKey = payload.price_company_id || null;
+      const countOf = (items: T[]) => items.reduce((acc, item) => acc + (item.qty || 0), 0);
+      const companyKey = companyId || null;
       let requestId: string | null = null;
 
       const { data: pending, error: readError } = await supabase
@@ -2260,16 +2273,16 @@ export default function Page() {
       const target = (pending || []).find((r: any) => {
         try {
           const rc = JSON.parse(r.requested_changes || '{}');
-          return rc.is_print_queue && (rc.template || 'gondola') === payload.template && (rc.price_company_id || null) === companyKey;
+          return rc.is_print_queue && (rc.template || 'gondola') === template && (rc.price_company_id || null) === companyKey;
         } catch { return false; }
       });
 
       if (target) {
         const changes = JSON.parse(target.requested_changes);
-        const items: PrintQueueItem[] = [...(changes.items || [])];
-        for (const incoming of payload.items) {
+        const items: T[] = [...(changes.items || [])];
+        for (const incoming of newItems) {
           const idx = items.findIndex(it => sameItem(it, incoming));
-          if (idx >= 0) items[idx] = { ...items[idx], qty: (items[idx].qty || 0) + incoming.qty };
+          if (idx >= 0) items[idx] = { ...items[idx], ...(refreshMerged ? incoming : {}), qty: (items[idx].qty || 0) + incoming.qty };
           else items.push(incoming);
         }
         const solicitations = [...(Array.isArray(changes.solicitations) ? changes.solicitations : []), solicitation];
@@ -2283,10 +2296,10 @@ export default function Page() {
           product_id: null,
           requested_changes: JSON.stringify({
             is_print_queue: true,
-            template: payload.template,
-            items: payload.items,
+            template,
+            items: newItems,
             ...(companyKey ? { price_company_id: companyKey } : {}),
-            count: countOf(payload.items),
+            count: countOf(newItems),
             solicitations: [solicitation],
           }),
           status: 'pending',
@@ -2299,13 +2312,13 @@ export default function Page() {
       // Avisos para quem foi marcado em "Solicitar a".
       let notifyFailed = false;
       if (assignees.length > 0) {
-        const totalQty = countOf(payload.items);
-        const names = payload.items.map(it => it.name).filter(Boolean);
-        const what = names.length === 1 ? names[0] : `${names.length} produtos`;
+        const totalQty = countOf(newItems);
+        const names = newItems.map(it => it.name).filter(Boolean);
+        const what = names.length === 1 ? names[0] : `${names.length} ${noun}`;
         const { error: notifError } = await supabase.from('notifications').insert(assignees.map(u => ({
           type: 'print_request',
           title: 'Pedido de impressão para você',
-          body: `${colaboradorNome || 'Alguém'} pediu ${totalQty} etiqueta${totalQty !== 1 ? 's' : ''} de ${what} · ${TEMPLATE_LABELS[payload.template]}`,
+          body: `${colaboradorNome || 'Alguém'} pediu ${totalQty} etiqueta${totalQty !== 1 ? 's' : ''} de ${what} · ${templateLabel}`,
           recipient_id: u.id,
           sender_id: colaboradorId || null,
           sender_name: colaboradorNome || null,
@@ -2327,6 +2340,31 @@ export default function Page() {
     }
   };
 
+  const handleSendPrintQueue = (payload: PrintQueueSubmission, meta?: { assignees: PrintRequestUser[] }) =>
+    sendPrintRequest<PrintQueueItem>({
+      template: payload.template,
+      templateLabel: TEMPLATE_LABELS[payload.template],
+      noun: 'produtos',
+      companyId: payload.price_company_id,
+      items: payload.items,
+      sameItem: (a, b) =>
+        a.product_id === b.product_id && a.size === b.size && a.name === b.name && a.sku === b.sku && a.ean === b.ean
+        && (a.price_override ?? null) === (b.price_override ?? null) && (a.price_unit ?? null) === (b.price_unit ?? null),
+    }, meta?.assignees);
+
+  // Etiqueta da caixa (Estoque → etiqueta → Pedir impressão): um pedido pendente por loja. A
+  // mesma caixa soma a quantidade e fica com o código/prateleira mais recentes.
+  const handleSendBoxPrintRequest = (payload: BoxPrintSubmission, meta: { assignees: PrintRequestUser[] }) =>
+    sendPrintRequest<BoxPrintItem>({
+      template: BOX_LABEL_TEMPLATE,
+      templateLabel: BOX_LABEL_TITLE,
+      noun: 'caixas',
+      companyId: payload.companyId,
+      items: [payload.item],
+      sameItem: (a, b) => a.box_id === b.box_id,
+      refreshMerged: true,
+    }, meta.assignees);
+
   // Pedido impresso (botão Imprimir do módulo Etiquetas aberto a partir de Requisições): sai da
   // lista e quem pediu é avisado — cada solicitante uma vez, menos quem acabou de imprimir.
   const handlePrintQueuePrinted = async (requestId: string) => {
@@ -2344,10 +2382,11 @@ export default function Page() {
       requesters.set(s.by_id, [...(requesters.get(s.by_id) ?? []), s]);
     }
     if (requesters.size === 0) return;
-    const template = TEMPLATE_LABELS[(changes.template || 'gondola') as LabelTemplate] ?? 'Etiqueta';
+    const isBox = changes.template === BOX_LABEL_TEMPLATE;
+    const template = isBox ? BOX_LABEL_TITLE : TEMPLATE_LABELS[(changes.template || 'gondola') as LabelTemplate] ?? 'Etiqueta';
     const { error: notifError } = await supabase.from('notifications').insert(Array.from(requesters.entries()).map(([byId, list]) => {
       const names = Array.from(new Set(list.flatMap(s => s.items.map(it => it.name)).filter(Boolean)));
-      const what = names.length === 1 ? names[0] : `${names.length} produtos`;
+      const what = names.length === 1 ? names[0] : `${names.length} ${isBox ? 'caixas' : 'produtos'}`;
       return {
         type: 'print_done',
         title: 'Impressão concluída',
@@ -8184,6 +8223,7 @@ export default function Page() {
                   onPrintQueuePrinted={handlePrintQueuePrinted}
                   onPrintQueueSaved={handleSavePrintQueue}
                   onSendPrintQueue={handleSendPrintQueue}
+                  boxPrintRequest={{ users: printRequestUsers, currentUserId: colaboradorId, onSubmit: handleSendBoxPrintRequest }}
                   onProductUpdated={(productId, patch) => setProducts(prev => prev.map(p => (p.id === productId ? { ...p, ...patch } : p)))}
                 />
             ) : activeTab === 'Requisições' ? (
@@ -8197,6 +8237,7 @@ export default function Page() {
                     // Etiquetas, onde o pedido é conferido e impresso.
                     const changes = JSON.parse(request.requested_changes);
                     if (!changes.is_print_queue) return;
+                    if (changes.template === BOX_LABEL_TEMPLATE) { setBoxPrintRequestId(request.id); return; }
                     setPrintQueuePreload({
                       requestId: request.id,
                       template: changes.template || 'gondola',
@@ -10198,6 +10239,27 @@ export default function Page() {
         onClose={() => setPrintRequestTarget(null)}
         onSubmit={handleSendPrintQueue}
       />
+
+      {/* Pedido de etiquetas de caixa — lido de `requests`, então acompanha o Realtime: caixas
+          pedidas com a janela aberta entram na lista, e ela fecha se outra pessoa já imprimiu. */}
+      {(() => {
+        const request = boxPrintRequestId ? requests.find((r: any) => r.id === boxPrintRequestId) : null;
+        if (!request) return null;
+        const changes = JSON.parse(request.requested_changes || '{}');
+        return (
+          <BoxPrintQueueModal
+            key={request.id}
+            items={changes.items || []}
+            companyName={companies.find(c => c.id === changes.price_company_id)?.nome_fantasia}
+            onClose={() => setBoxPrintRequestId(null)}
+            onPrinted={() => {
+              setBoxPrintRequestId(null);
+              handlePrintQueuePrinted(request.id).catch((err: any) =>
+                setNotification({ type: 'error', message: `As etiquetas foram para a impressora, mas o pedido não saiu de Requisições: ${err?.message || 'erro desconhecido'}` }));
+            }}
+          />
+        );
+      })()}
 
       <AnimatePresence>
         {showAddModal && (() => {

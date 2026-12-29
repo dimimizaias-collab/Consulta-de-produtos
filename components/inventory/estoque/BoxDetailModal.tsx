@@ -6,6 +6,7 @@ import { Package, X, Printer, Edit2, ArrowLeftRight, ArrowDownToLine, ArrowUpFro
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import { BoxLabelModal } from './BoxLabelModal';
+import type { BoxPrintRequestConfig } from './boxLabel';
 import { MoveBoxItemsModal, type BoxContent, type MoveType } from './MoveBoxItemsModal';
 import { type StorageBox } from './AddEditBoxModal';
 import {
@@ -39,6 +40,7 @@ interface BoxDetailModalProps {
   onEdit?: (box: StorageBox) => void;
   /** Produto cadastrado pelo módulo de entrada (ainda fora da lista geral). */
   onProductCreated?: (product: any) => void;
+  boxPrintRequest?: BoxPrintRequestConfig;
 }
 
 const fmtDate = (iso: string) => {
@@ -66,7 +68,7 @@ const typeBadge = (t: MoveType) => (
   </span>
 );
 
-export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsChanged, onEdit, onProductCreated }: BoxDetailModalProps) {
+export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsChanged, onEdit, onProductCreated, boxPrintRequest }: BoxDetailModalProps) {
   const [tab, setTab] = useState<Tab>('conteudo');
   const [rawContents, setContents] = useState<BoxContent[]>([]);
   const [loading, setLoading] = useState(false);
@@ -353,9 +355,8 @@ export function BoxDetailModal({ isOpen, onClose, box, allProducts, onContentsCh
       <BoxLabelModal
         isOpen={showLabel}
         onClose={() => setShowLabel(false)}
-        boxCode={box?.code ?? ''}
-        scanCode={box?.scanCode}
-        shelfName={box?.shelfName}
+        box={box}
+        printRequest={boxPrintRequest}
       />
       <MoveBoxItemsModal
         isOpen={!!move}
