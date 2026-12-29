@@ -17,7 +17,8 @@
 <body>
   <header class="topo">
     <img src="logo.png" alt="Universo do R$1,99" width="480" height="255">
-    <p>Monte seu pedido e envie pelo WhatsApp</p>
+    <p>Monte seu pedido e acompanhe por aqui</p>
+    <button id="abrir-meus" type="button" hidden>Meus pedidos</button>
   </header>
 
   <div class="filtros" id="filtros" hidden>
@@ -55,6 +56,8 @@
         </fieldset>
         <label>Seu nome<input name="nome" autocomplete="name" maxlength="80"></label>
         <p class="erro" data-erro="nome"></p>
+        <label>Seu WhatsApp, com DDD<input name="telefone" type="tel" autocomplete="tel-national" inputmode="tel" maxlength="25"></label>
+        <p class="erro" data-erro="telefone"></p>
         <div id="campos-casa" hidden>
           <label>Rua e número<input name="rua" autocomplete="address-line1" maxlength="150"></label>
           <p class="erro" data-erro="rua"></p>
@@ -66,10 +69,16 @@
       </form>
     </div>
     <div class="pe">
-      <a id="enviar" class="principal" target="_blank" rel="noopener noreferrer" href="#">Enviar pelo WhatsApp</a>
-      <p id="nota">O pedido só vale depois que você tocar em enviar no WhatsApp e a loja confirmar.</p>
-      <button id="novo" type="button" class="secundario" hidden>Já enviei, começar outro pedido</button>
+      <p id="erro-envio" class="erro" role="alert"></p>
+      <button id="enviar" type="button" class="principal">Enviar pedido</button>
+      <a id="so-whatsapp" class="secundario" target="_blank" rel="noopener noreferrer" href="#" hidden>Enviar só pelo WhatsApp</a>
+      <p>A loja confirma o pedido antes de separar. Seus dados são usados só para este pedido.</p>
     </div>
+  </dialog>
+
+  <dialog id="meus" aria-labelledby="meus-titulo">
+    <div class="cabeca"><h2 id="meus-titulo" tabindex="-1" autofocus>Meus pedidos</h2><button type="button" class="fechar" data-fechar aria-label="Fechar">×</button></div>
+    <div class="corpo" id="meus-lista"></div>
   </dialog>
   <noscript><p class="estado">Ative o JavaScript do navegador para ver os produtos.</p></noscript>
 </body>

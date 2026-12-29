@@ -39,6 +39,22 @@ export function ipDoCliente(xForwardedFor: string | null): string {
   return xForwardedFor?.split(',').pop()?.trim() || 'sem-ip';
 }
 
+/** Conta acessos por chave (IP) numa janela de tempo; true = passou do limite. */
+export function criarLimitador(limite: number, janelaMs: number, agora: () => number) {
+  const acessos = new Map<string, { n: number; ate: number }>();
+  let proximaLimpeza = 0;
+  return (chave: string): boolean => {
+    const t = agora();
+    if (t >= proximaLimpeza) {
+      for (const [k, v] of acessos) if (v.ate <= t) acessos.delete(k);
+      proximaLimpeza = t + janelaMs;
+    }
+    const a = acessos.get(chave);
+    if (!a || a.ate <= t) { acessos.set(chave, { n: 1, ate: t + janelaMs }); return false; }
+    return ++a.n > limite;
+  };
+}
+
 export function criarCardapio(opcoes: {
   buscar: () => Promise<CardapioItem[]>;
   origemPermitida: string | undefined;
@@ -49,19 +65,7 @@ export function criarCardapio(opcoes: {
   let lista: { em: number; corpo: CardapioLista } | null = null;
   let buscando: Promise<void> | null = null;
   let proximaTentativa = 0;
-  const acessos = new Map<string, { n: number; ate: number }>();
-  let proximaLimpeza = 0;
-
-  function excedeuLimite(ip: string): boolean {
-    const t = agora();
-    if (t >= proximaLimpeza) {
-      for (const [k, v] of acessos) if (v.ate <= t) acessos.delete(k);
-      proximaLimpeza = t + JANELA_MS;
-    }
-    const a = acessos.get(ip);
-    if (!a || a.ate <= t) { acessos.set(ip, { n: 1, ate: t + JANELA_MS }); return false; }
-    return ++a.n > LIMITE_POR_JANELA;
-  }
+  const excedeuLimite = criarLimitador(LIMITE_POR_JANELA, JANELA_MS, agora);
 
   async function atualizar(): Promise<void> {
     try {

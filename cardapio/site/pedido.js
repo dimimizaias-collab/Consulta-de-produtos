@@ -54,10 +54,18 @@ export function itensDoCarrinho(carrinho, produtos) {
 }
 export const somar = itens => itens.reduce((s, i) => s + i.total, 0);
 
+/** Só os números, sem o 55; vazio se não for um telefone com DDD (igual a lib/pedidosPublico.ts). */
+export function telefone(v) {
+  let n = String(v ?? '').replace(/\D/g, '');
+  if (n.length >= 12 && n.startsWith('55')) n = n.slice(2);
+  return /^[1-9]\d{9,10}$/.test(n) ? n : '';
+}
+
 /** Devolve { campo: mensagem } com o que falta para enviar. */
 export function validar(dados, total, minimoEntrega) {
   const erros = {};
   if (!linha(dados.nome)) erros.nome = 'Informe seu nome.';
+  if (!telefone(dados.telefone)) erros.telefone = 'Informe seu WhatsApp com DDD.';
   if (dados.entrega !== 'casa' && dados.entrega !== 'loja') erros.entrega = 'Escolha como quer receber.';
   if (dados.entrega === 'casa') {
     if (total < minimoEntrega) erros.minimo = `Faltam ${reais(minimoEntrega - total)} para o pedido mínimo de entrega.`;
@@ -67,8 +75,18 @@ export function validar(dados, total, minimoEntrega) {
   return erros;
 }
 
+export const STATUS = { novo: 'Recebido', confirmado: 'Confirmado', separacao: 'Em separação', pronto: 'Pronto para retirada', entrega: 'Saiu para entrega', concluido: 'Concluído', cancelado: 'Cancelado' };
+export const passos = tipo => ['novo', 'confirmado', 'separacao', tipo === 'casa' ? 'entrega' : 'pronto', 'concluido'];
+
+/** Aviso no WhatsApp de um pedido já salvo no sistema. */
+export function mensagemPedido(p, link) {
+  return [`*Pedido nº ${p.numero}*`, ...p.itens.map(i => `${i.quantidade}x ${i.nome}`), '', `Total dos produtos: ${reais(centavos(p.total))}`,
+    p.tipo === 'casa' ? 'Receber em casa' : 'Retirar na loja', '', `Acompanhar: ${link}`].join('\n');
+}
+
+/** Pedido inteiro por mensagem: só quando o servidor não respondeu. */
 export function mensagem(itens, dados, endereco) {
-  const l = ['*Pedido pelo cardápio*', `Nome: ${linha(dados.nome)}`, ''];
+  const l = ['*Pedido pelo cardápio*', `Nome: ${linha(dados.nome)}`, `Telefone: ${telefone(dados.telefone)}`, ''];
   for (const i of itens) l.push(`${i.quantidade}x ${i.produto.nome} (${i.produto.codigo}): ${reais(i.total)}`);
   l.push('', `*Total dos produtos: ${reais(somar(itens))}*`, '');
   if (dados.entrega === 'casa') {

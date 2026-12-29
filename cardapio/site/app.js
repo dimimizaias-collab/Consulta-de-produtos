@@ -1,13 +1,7 @@
 import { CONFIG } from './config.js';
-import { agrupar, conferirCarrinho, itensDoCarrinho, lerProdutos, linkWhatsapp, mensagem, reais, semAcento, somar, validar } from './pedido.js';
-
-const $ = id => document.getElementById(id);
-/** Cria um elemento; textos vão sempre como texto, nunca como HTML. */
-function el(tag, props = {}, ...filhos) {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...filhos.filter(f => f !== null && f !== undefined && f !== ''));
-  return e;
-}
+import { agrupar, conferirCarrinho, itensDoCarrinho, lerProdutos, linkWhatsapp, mensagem, reais, semAcento, somar, telefone, validar } from './pedido.js';
+import { enviarPedido, mostrarCriado, novoToken } from './acompanhar.js';
+import { $, el } from './dom.js';
 
 const CHAVE = 'cardapio-carrinho';
 const ATUALIZAR_MS = 3 * 60_000;
@@ -178,13 +172,13 @@ function desenharPedido() {
     const input = form.elements[campo];
     if (input instanceof HTMLElement) input.setAttribute('aria-invalid', String(!!p.textContent));
   }
-  $('enviar').href = Object.keys(erros).length ? '#' : linkWhatsapp(CONFIG.whatsapp, mensagem(itens, dados, CONFIG.endereco));
+  $('so-whatsapp').href = Object.keys(erros).length ? '#' : linkWhatsapp(CONFIG.whatsapp, mensagem(itens, dados, CONFIG.endereco));
   return erros;
 }
 
 function abrirPedido() {
   tentouEnviar = false;
-  $('novo').hidden = true;
+  avisarEnvio('');
   desenharPedido();
   $('pedido').showModal();
   carregar(); // confere preço e disponibilidade antes de enviar
@@ -192,17 +186,56 @@ function abrirPedido() {
 
 form.addEventListener('input', desenharPedido);
 form.addEventListener('submit', e => e.preventDefault());
-$('enviar').addEventListener('click', e => {
+
+/** Leva ao primeiro campo com erro; true = tudo certo. */
+function conferirCampos() {
   tentouEnviar = true;
   const [primeiro] = Object.keys(desenharPedido());
-  if (!primeiro) { $('novo').hidden = false; return; }
-  e.preventDefault();
+  if (!primeiro) return true;
   const alvo = form.elements[primeiro === 'minimo' ? 'entrega' : primeiro];
   const campo = alvo instanceof RadioNodeList ? alvo[0] : alvo;
   campo.focus();
   campo.scrollIntoView({ block: 'center' });
+  return false;
+}
+/** Mensagem acima do botão; comWhatsapp = oferece mandar o pedido só por mensagem. */
+function avisarEnvio(texto, comWhatsapp = false) {
+  $('erro-envio').textContent = texto;
+  $('so-whatsapp').hidden = !comWhatsapp;
+}
+
+let tentativa = { chave: '', token: '' };
+$('enviar').addEventListener('click', async () => {
+  if (!conferirCampos()) return;
+  const d = lerDados();
+  const dados = { tipo: d.entrega, nome: d.nome, telefone: telefone(d.telefone), rua: d.rua, bairro: d.bairro, complemento: d.complemento, observacao: d.observacao,
+    itens: itensDoCarrinho(carrinho, produtos).map(i => ({ codigo: i.produto.codigo, quantidade: i.quantidade, preco: i.produto.preco / 100 })) };
+  // O mesmo pedido leva o mesmo código: tentar de novo depois de uma falha não duplica.
+  const chave = JSON.stringify(dados);
+  if (tentativa.chave !== chave) tentativa = { chave, token: novoToken() };
+  const botao = $('enviar');
+  botao.disabled = true;
+  botao.textContent = 'Enviando…';
+  avisarEnvio('');
+  const { status, dados: r } = await enviarPedido({ ...dados, token: tentativa.token });
+  botao.disabled = false;
+  botao.textContent = 'Enviar pedido';
+  if (status === 200 && r.pedido) {
+    carrinho = {};
+    form.elements.observacao.value = '';
+    tentativa = { chave: '', token: '' };
+    aoMudarCarrinho(); // fecha a janela do pedido
+    mostrarCriado(r.pedido);
+  } else if (status === 409 && Array.isArray(r.produtos)) {
+    aplicarLista(r);
+    avisarEnvio(Object.keys(carrinho).length ? 'O preço ou a quantidade de algum produto mudou. Confira o pedido e envie de novo.' : '');
+  } else if (status >= 400 && status < 500 && status !== 403 && status !== 404) {
+    avisarEnvio(r.erro || 'Confira os dados do pedido e tente de novo.', status === 429);
+  } else {
+    avisarEnvio('Não foi possível enviar o pedido agora. Tente de novo ou mande só pelo WhatsApp.', true);
+  }
 });
-$('novo').addEventListener('click', () => { carrinho = {}; form.elements.observacao.value = ''; aoMudarCarrinho(); });
+$('so-whatsapp').addEventListener('click', e => { if (!conferirCampos()) e.preventDefault(); });
 $('abrir-pedido').addEventListener('click', abrirPedido);
 for (const d of document.querySelectorAll('dialog')) {
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-fechar]')) d.close(); });
@@ -214,23 +247,30 @@ function carregar() {
   carregando ??= buscar().finally(() => { carregando = null; });
   return carregando;
 }
+let listaDe = ''; // hora do servidor em que a lista atual foi montada
+function aplicarLista(resposta) {
+  const novos = lerProdutos(resposta);
+  // A lista pública fica 3 minutos em cache: não troca uma mais nova, vinda do envio, por uma velha.
+  if (resposta.atualizado_em < listaDe) return;
+  listaDe = resposta.atualizado_em ?? '';
+  const mudou = JSON.stringify(novos) !== JSON.stringify(produtos);
+  produtos = novos;
+  const c = conferirCarrinho(carrinho, produtos);
+  carrinho = c.carrinho;
+  if (c.removidos || c.reduzidos) {
+    $('aviso').textContent = 'Seu pedido foi ajustado: algum produto acabou ou tem menos unidades do que você escolheu. Confira antes de enviar.';
+    $('aviso').hidden = false;
+  }
+  if (mudou || !$('lista').querySelector('section')) desenharLista();
+  aoMudarCarrinho();
+  ($('pedido').open ? $('itens') : $('lista')).before($('aviso'));
+}
 async function buscar() {
   try {
     const r = await fetch(CONFIG.api, { signal: AbortSignal.timeout(15_000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const novos = lerProdutos(await r.json());
+    aplicarLista(await r.json());
     atualizadoEm = Date.now();
-    const mudou = JSON.stringify(novos) !== JSON.stringify(produtos);
-    produtos = novos;
-    const c = conferirCarrinho(carrinho, produtos);
-    carrinho = c.carrinho;
-    if (c.removidos || c.reduzidos) {
-      $('aviso').textContent = 'Seu pedido foi ajustado: algum produto acabou ou tem menos unidades do que você escolheu. Confira antes de enviar.';
-      $('aviso').hidden = false;
-    }
-    if (mudou || !$('lista').querySelector('section')) desenharLista();
-    aoMudarCarrinho();
-    ($('pedido').open ? $('itens') : $('lista')).before($('aviso'));
   } catch (erro) {
     console.error('[cardapio]', erro);
     if (produtos.length) return; // mantém a última lista; tenta de novo depois

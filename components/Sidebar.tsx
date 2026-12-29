@@ -14,6 +14,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useViewMode } from '@/lib/view-mode';
 import { useCurrentRole } from '@/lib/current-role';
+import { usePedidosNovos } from '@/lib/pedidos-novos';
 
 interface SidebarProps {
   activeTab: string;
@@ -50,8 +51,9 @@ export function getNavIcon(label: string) {
 // cor/borda dele — o logo (e o botão de ocultar o menu) fica no canto esquerdo do cabeçalho.
 export function Sidebar({ activeTab, setActiveTab, isCollapsed = false, unreadNotifications = 0 }: SidebarProps) {
   const { isAdmin } = useCurrentRole();
-  const visibleNav = NAV_ITEMS.filter(i => isAdmin || (i.label !== 'Controle Financeiro' && i.label !== 'E-commerce'));
+  const visibleNav = NAV_ITEMS.filter(i => isAdmin || i.label !== 'Controle Financeiro');
   const { isMobileView } = useViewMode();
+  const { novos } = usePedidosNovos();
 
   if (isMobileView || isCollapsed) return null;
 
@@ -73,6 +75,12 @@ export function Sidebar({ activeTab, setActiveTab, isCollapsed = false, unreadNo
       >
         <item.icon size={18} strokeWidth={isActive ? 2.5 : 2.1} />
 
+        {item.label === 'E-commerce' && novos > 0 && (
+          <span aria-label={`${novos} ${novos === 1 ? 'pedido novo' : 'pedidos novos'}`} className={cn(
+            'absolute top-1 right-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full text-[9px] font-black tabular-nums',
+            isActive ? 'bg-white text-[#D81E1E]' : 'bg-[#D81E1E] text-white'
+          )}>{novos > 99 ? '99+' : novos}</span>
+        )}
         {badge > 0 && (
           <span className="absolute top-2 right-2.5 w-[7px] h-[7px] rounded-full bg-[#D81E1E] shadow-[0_0_0_2px_#FBF35E] dark:shadow-[0_0_0_2px_#252520]" />
         )}

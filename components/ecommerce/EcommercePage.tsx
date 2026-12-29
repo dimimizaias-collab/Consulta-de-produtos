@@ -5,8 +5,11 @@ import { AlertTriangle, Building2, Edit2, FileSpreadsheet, ImageOff, Loader2, Se
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import { useCompanyScope } from '@/lib/company-scope';
-import { btnCls, inputCls, sectionCls } from '@/components/inventory/labelUi';
+import { btnCls, inputCls, sectionCls, segBtnCls, segCls } from '@/components/inventory/labelUi';
+import { useCurrentRole } from '@/lib/current-role';
+import { usePedidosNovos } from '@/lib/pedidos-novos';
 import { CatalogoImportModal } from './CatalogoImportModal';
+import { PedidosPanel } from './PedidosPanel';
 
 export interface Especificacao { nome: string; valor: string }
 
@@ -106,20 +109,32 @@ export function EcommercePage({ onEditar, versao }: {
   const { estoqueCompany, companies, isAdmin, setEstoqueCompany } = useCompanyScope();
   // Admin em "Todas" ou "Pessoal": a escolha vale só enquanto a página está aberta, para não
   // filtrar as outras páginas (no celular não há a lista do topo para desfazer).
+  // Pedidos: todos os funcionários. Produtos do catálogo: só admin.
+  const { isAdmin: podeEditar } = useCurrentRole();
+  const { novos } = usePedidosNovos();
+  const [aba, setAba] = useState<'pedidos' | 'produtos'>('pedidos');
   const [provisoria, setProvisoria] = useState<string | null>(null);
   const loja = estoqueCompany ?? companies.find(c => c.id === provisoria) ?? (companies.length === 1 ? companies[0] : null);
 
   if (loja) {
     return (
-      <div className="!mt-0">
-        <Catalogo key={loja.id} companyId={loja.id} companyName={loja.nome_fantasia} onEditar={onEditar} versao={versao} />
+      <div className="!mt-0 space-y-3">
+        {podeEditar && (
+          <div className={cn(segCls, 'w-fit')}>
+            <button type="button" onClick={() => setAba('pedidos')} className={cn(segBtnCls(aba === 'pedidos'), 'h-8 px-4 text-[10px]')}>Pedidos{novos > 0 && ` (${novos} ${novos === 1 ? 'novo' : 'novos'})`}</button>
+            <button type="button" onClick={() => setAba('produtos')} className={cn(segBtnCls(aba === 'produtos'), 'h-8 px-4 text-[10px]')}>Produtos</button>
+          </div>
+        )}
+        {aba === 'produtos' && podeEditar
+          ? <Catalogo key={loja.id} companyId={loja.id} companyName={loja.nome_fantasia} onEditar={onEditar} versao={versao} />
+          : <PedidosPanel key={loja.id} companyId={loja.id} />}
       </div>
     );
   }
   if (!companies.length) return null;
   return (
     <div className="!mt-0 space-y-3">
-      <p className="text-[13px] font-bold text-on-surface/70">De qual loja é o catálogo?</p>
+      <p className="text-[13px] font-bold text-on-surface/70">De qual loja você quer ver os pedidos e o catálogo?</p>
       <div className="flex flex-wrap gap-2">
         {companies.map(c => (
           <button key={c.id} type="button" onClick={() => (isAdmin ? setProvisoria : setEstoqueCompany)(c.id)} className={btnCls}>

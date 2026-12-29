@@ -773,7 +773,7 @@ export default function Page() {
   const isAdminRole = userRole === null || userRole === 'admin';
   // Controle Financeiro é só para admin: quem não é admin volta para o Estoque.
   useEffect(() => {
-    if (userRole && userRole !== 'admin' && (activeTab === 'Controle Financeiro' || activeTab === 'E-commerce')) setActiveTab('Inventory');
+    if (userRole && userRole !== 'admin' && activeTab === 'Controle Financeiro') setActiveTab('Inventory');
   }, [userRole, activeTab]);
   const colaboradorReadyRef = useRef<Promise<void> | null>(null);
   // Preenchido quando a nota aberta está travada por outra pessoa — dispara o overlay

@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { motion } from 'motion/react';
 import { useViewMode } from '@/lib/view-mode';
 import { useCurrentRole } from '@/lib/current-role';
+import { usePedidosNovos } from '@/lib/pedidos-novos';
 
 interface BottomNavProps {
   activeTab: string;
@@ -25,6 +26,7 @@ const navItems = [
 export function BottomNav({ activeTab, setActiveTab }: BottomNavProps) {
   const { isMobileView } = useViewMode();
   const { isAdmin } = useCurrentRole();
+  const { novos } = usePedidosNovos();
 
   return (
     <nav className={cn(
@@ -33,7 +35,7 @@ export function BottomNav({ activeTab, setActiveTab }: BottomNavProps) {
     )}>
       {/* Pill container — amarelo no light, escuro no dark */}
       <div className="flex items-center bg-[#FFF8C0] dark:bg-[#2E2E28] border border-[#E8D800] dark:border-white/[0.07] rounded-[28px] px-1 py-1 shadow-lg shadow-[#C8A000]/15 dark:shadow-black/30">
-        {navItems.filter(item => isAdmin || (item.key !== 'Controle Financeiro' && item.key !== 'E-commerce')).map((item) => {
+        {navItems.filter(item => isAdmin || item.key !== 'Controle Financeiro').map((item) => {
           const isActive = activeTab === item.key;
           return (
             <button
@@ -46,6 +48,9 @@ export function BottomNav({ activeTab, setActiveTab }: BottomNavProps) {
                   : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.04]'
               )}
             >
+              {item.key === 'E-commerce' && novos > 0 && (
+                <span aria-label={`${novos} ${novos === 1 ? 'pedido novo' : 'pedidos novos'}`} className="absolute top-0.5 left-1/2 ml-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-[#D81E1E] text-white text-[9px] font-black tabular-nums">{novos > 99 ? '99+' : novos}</span>
+              )}
               <item.icon
                 size={20}
                 className={cn(

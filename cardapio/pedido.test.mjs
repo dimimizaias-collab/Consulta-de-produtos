@@ -21,17 +21,20 @@ const itens = P.itensDoCarrinho({ A: 2, B: 3 }, lista);
 assert.equal(P.somar(itens), 1610); // 0,1 x 3 sem erro de arredondamento
 assert.equal(P.reais(123450), 'R$ 1.234,50');
 
-const casa = { nome: 'Ana', entrega: 'casa', rua: 'Rua X, 10', bairro: 'Centro' };
+const casa = { nome: 'Ana', telefone: '(11) 91234-5678', entrega: 'casa', rua: 'Rua X, 10', bairro: 'Centro' };
 assert.deepEqual(P.validar(casa, 2000, 2000), {});
 assert.deepEqual(P.validar(casa, 1999, 2000), { minimo: 'Faltam R$ 0,01 para o pedido mínimo de entrega.' });
-assert.deepEqual(P.validar({ nome: 'Ana', entrega: 'loja' }, 100, 2000), {});
-assert.deepEqual(Object.keys(P.validar({ nome: ' ' }, 100, 2000)), ['nome', 'entrega']);
-assert.deepEqual(Object.keys(P.validar({ nome: 'A', entrega: 'casa' }, 9999, 2000)), ['rua', 'bairro']);
+assert.deepEqual(P.validar({ nome: 'Ana', telefone: '11 2345-6789', entrega: 'loja' }, 100, 2000), {});
+assert.deepEqual(Object.keys(P.validar({ nome: ' ' }, 100, 2000)), ['nome', 'telefone', 'entrega']);
+assert.deepEqual(Object.keys(P.validar({ nome: 'A', telefone: '5511912345678', entrega: 'casa' }, 9999, 2000)), ['rua', 'bairro']);
 
 const m = P.mensagem(itens, { ...casa, complemento: 'Ap 1', observacao: 'Sem\nsacola' }, 'Av. Y, 1');
-assert.equal(m, '*Pedido pelo cardápio*\nNome: Ana\n\n2x A nome (A): R$ 15,80\n3x B nome (B): R$ 0,30\n\n*Total dos produtos: R$ 16,10*\n\n'
+assert.equal(m, '*Pedido pelo cardápio*\nNome: Ana\nTelefone: 11912345678\n\n2x A nome (A): R$ 15,80\n3x B nome (B): R$ 0,30\n\n*Total dos produtos: R$ 16,10*\n\n'
   + '*Receber em casa*\nEndereço: Rua X, 10, Centro\nComplemento: Ap 1\nEntrega paga por mim, valor a combinar.\n\nObservação: Sem sacola');
 assert.match(P.mensagem(itens, { nome: 'Ana', entrega: 'loja', rua: 'antiga' }, 'Av. Y, 1'), /\*Retirar na loja\*\nAv\. Y, 1$/);
+assert.equal(P.mensagemPedido({ numero: 7, tipo: 'loja', total: 15.8, itens: [{ nome: 'Copo', quantidade: 2 }] }, 'https://x/#pedido=a'),
+  '*Pedido nº 7*\n2x Copo\n\nTotal dos produtos: R$ 15,80\nRetirar na loja\n\nAcompanhar: https://x/#pedido=a');
+assert.deepEqual([P.passos('casa')[3], P.passos('loja')[3]], ['entrega', 'pronto']);
 const url = new URL(P.linkWhatsapp('5511', 'a & b\n#ç'));
 assert.equal(url.pathname, '/5511'); assert.equal(url.searchParams.get('text'), 'a & b\n#ç');
 console.log('pedido ok');
