@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Universo do R$1,99: cardápio</title>
+  <meta name="description" content="Escolha os produtos, monte seu pedido e envie pelo WhatsApp. Retire na loja ou receba em casa.">
+  <meta name="theme-color" content="#FFE600">
+  <meta property="og:title" content="Universo do R$1,99">
+  <meta property="og:description" content="Monte seu pedido e envie pelo WhatsApp.">
+  <link rel="icon" href="icone-32.png">
+  <link rel="apple-touch-icon" href="icone-180.png">
+  <link rel="preload" href="manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="estilo.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="topo">
+    <img src="logo.png" alt="Universo do R$1,99" width="480" height="255">
+    <p>Monte seu pedido e envie pelo WhatsApp</p>
+  </header>
+
+  <div class="filtros" id="filtros" hidden>
+    <input id="busca" type="search" placeholder="Buscar produto" aria-label="Buscar produto" autocomplete="off" enterkeyhint="search">
+    <nav id="categorias" aria-label="Categorias"></nav>
+  </div>
+
+  <main>
+    <p id="aviso" class="aviso" role="status" hidden></p>
+    <div id="lista"><p class="estado">Carregando os produtos…</p></div>
+  </main>
+
+  <footer class="rodape"><p id="endereco"></p></footer>
+
+  <button id="abrir-pedido" class="barra" type="button" hidden>
+    <span id="barra-itens"></span><strong id="barra-total"></strong><span class="barra-acao">Ver pedido</span>
+  </button>
+
+  <dialog id="produto" aria-labelledby="produto-nome"></dialog>
+
+  <dialog id="pedido" aria-labelledby="pedido-titulo">
+    <div class="cabeca"><h2 id="pedido-titulo">Seu pedido</h2><button type="button" class="fechar" data-fechar aria-label="Fechar">×</button></div>
+    <div class="corpo">
+      <ul id="itens"></ul>
+      <p class="total"><span>Total dos produtos</span><strong id="total"></strong></p>
+
+      <form id="dados" novalidate>
+        <fieldset>
+          <legend>Como quer receber?</legend>
+          <label class="opcao"><input type="radio" name="entrega" value="loja"><span><b>Retirar na loja</b><small id="opcao-loja"></small></span></label>
+          <label class="opcao"><input type="radio" name="entrega" value="casa"><span><b>Receber em casa</b><small id="opcao-casa"></small></span></label>
+          <p class="erro" data-erro="entrega"></p>
+          <p class="erro" data-erro="minimo"></p>
+        </fieldset>
+        <label>Seu nome<input name="nome" autocomplete="name" maxlength="80"></label>
+        <p class="erro" data-erro="nome"></p>
+        <div id="campos-casa" hidden>
+          <label>Rua e número<input name="rua" autocomplete="address-line1" maxlength="150"></label>
+          <p class="erro" data-erro="rua"></p>
+          <label>Bairro<input name="bairro" autocomplete="address-level3" maxlength="80"></label>
+          <p class="erro" data-erro="bairro"></p>
+          <label>Complemento (opcional)<input name="complemento" autocomplete="address-line2" maxlength="100"></label>
+        </div>
+        <label>Observação (opcional)<textarea name="observacao" rows="2" maxlength="300"></textarea></label>
+      </form>
+    </div>
+    <div class="pe">
+      <a id="enviar" class="principal" target="_blank" rel="noopener noreferrer" href="#">Enviar pelo WhatsApp</a>
+      <p id="nota">O pedido só vale depois que você tocar em enviar no WhatsApp e a loja confirmar.</p>
+      <button id="novo" type="button" class="secundario" hidden>Já enviei, começar outro pedido</button>
+    </div>
+  </dialog>
+  <noscript><p class="estado">Ative o JavaScript do navegador para ver os produtos.</p></noscript>
+</body>
+</html>

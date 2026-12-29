@@ -1,0 +1,74 @@
+// Regras do pedido, sem tela: valores em centavos, carrinho e mensagem do WhatsApp.
+// Testado por cardapio/pedido.test.mjs.
+
+export const centavos = preco => Math.round(Number(preco) * 100);
+export const reais = c => 'R$ ' + (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const semAcento = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+const linha = t => String(t ?? '').replace(/\s+/g, ' ').trim();
+
+/** Descarta itens malformados, para um cadastro ruim não derrubar a página. */
+export function lerProdutos(resposta) {
+  if (!Array.isArray(resposta?.produtos)) throw new Error('Resposta inesperada');
+  return resposta.produtos.filter(p => p && p.codigo && p.nome && centavos(p.preco) > 0 && p.disponivel > 0).map(p => ({
+    codigo: String(p.codigo),
+    nome: linha(p.nome),
+    detalhe: linha(p.detalhe),
+    categoria: linha(p.categoria) || 'Geral',
+    preco: centavos(p.preco),
+    foto: /^https:\/\//i.test(p.foto ?? '') ? p.foto : null,
+    disponivel: Math.floor(p.disponivel),
+    caracteristicas: Array.isArray(p.caracteristicas) ? p.caracteristicas.map(linha).filter(Boolean) : [],
+    especificacoes: Array.isArray(p.especificacoes)
+      ? p.especificacoes.map(e => ({ nome: linha(e?.nome), valor: linha(e?.valor) })).filter(e => e.nome && e.valor) : [],
+  }));
+}
+
+/** Ajusta o carrinho ({ codigo: quantidade }) à lista atual e conta o que mudou. */
+export function conferirCarrinho(carrinho, produtos) {
+  const porCodigo = new Map(produtos.map(p => [p.codigo, p]));
+  const novo = {};
+  let removidos = 0, reduzidos = 0;
+  for (const [codigo, valor] of Object.entries(carrinho ?? {})) {
+    const pedido = Math.floor(Number(valor));
+    if (!(pedido > 0)) continue;
+    const p = porCodigo.get(codigo);
+    if (!p) { removidos++; continue; }
+    if (pedido > p.disponivel) reduzidos++;
+    novo[codigo] = Math.min(pedido, p.disponivel);
+  }
+  return { carrinho: novo, removidos, reduzidos };
+}
+
+export function itensDoCarrinho(carrinho, produtos) {
+  return produtos.filter(p => carrinho[p.codigo] > 0).map(p => ({ produto: p, quantidade: carrinho[p.codigo], total: p.preco * carrinho[p.codigo] }));
+}
+export const somar = itens => itens.reduce((s, i) => s + i.total, 0);
+
+/** Devolve { campo: mensagem } com o que falta para enviar. */
+export function validar(dados, total, minimoEntrega) {
+  const erros = {};
+  if (!linha(dados.nome)) erros.nome = 'Informe seu nome.';
+  if (dados.entrega !== 'casa' && dados.entrega !== 'loja') erros.entrega = 'Escolha como quer receber.';
+  if (dados.entrega === 'casa') {
+    if (total < minimoEntrega) erros.minimo = `Faltam ${reais(minimoEntrega - total)} para o pedido mínimo de entrega.`;
+    if (!linha(dados.rua)) erros.rua = 'Informe a rua e o número.';
+    if (!linha(dados.bairro)) erros.bairro = 'Informe o bairro.';
+  }
+  return erros;
+}
+
+export function mensagem(itens, dados, endereco) {
+  const l = ['*Pedido pelo cardápio*', `Nome: ${linha(dados.nome)}`, ''];
+  for (const i of itens) l.push(`${i.quantidade}x ${i.produto.nome} (${i.produto.codigo}): ${reais(i.total)}`);
+  l.push('', `*Total dos produtos: ${reais(somar(itens))}*`, '');
+  if (dados.entrega === 'casa') {
+    l.push('*Receber em casa*', `Endereço: ${linha(dados.rua)}, ${linha(dados.bairro)}`);
+    if (linha(dados.complemento)) l.push(`Complemento: ${linha(dados.complemento)}`);
+    l.push('Entrega paga por mim, valor a combinar.');
+  } else l.push('*Retirar na loja*', endereco);
+  if (linha(dados.observacao)) l.push('', `Observação: ${linha(dados.observacao)}`);
+  return l.join('\n');
+}
+
+export const linkWhatsapp = (numero, texto) => `https://wa.me/${numero}?text=${encodeURIComponent(texto.toWellFormed?.() ?? texto)}`;

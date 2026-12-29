@@ -1,0 +1,32 @@
+// Rodar: node cardapio/pedido.test.mjs
+import assert from 'node:assert/strict';
+import * as P from './site/pedido.js';
+const bruto = (codigo, preco, disponivel = 5, x = {}) => ({ codigo, nome: ` ${codigo}  nome `, preco, disponivel, categoria: 'Copos', foto: null, ...x });
+const lista = P.lerProdutos({ produtos: [bruto('A', 7.9), bruto('B', 0.1, 10), bruto('C', 14.35, 3, { foto: 'javascript:x', especificacoes: [{ nome: 'Cor' }, { nome: 'Cor', valor: 'Azul' }] }),
+  bruto('D', 0), bruto('E', 5, 0), null, { codigo: 'F' }] });
+assert.deepEqual(lista.map(p => p.codigo), ['A', 'B', 'C']);
+assert.equal(lista[0].nome, 'A nome');
+assert.equal(lista[2].foto, null);
+assert.deepEqual(lista[2].especificacoes, [{ nome: 'Cor', valor: 'Azul' }]);
+assert.throws(() => P.lerProdutos({ erro: 'x' }));
+
+assert.deepEqual(P.conferirCarrinho({ A: 9, B: 2, Z: 1, C: 0, 'x': 'abc' }, lista), { carrinho: { A: 5, B: 2 }, removidos: 1, reduzidos: 1 });
+assert.deepEqual(P.conferirCarrinho(null, lista).carrinho, {});
+const itens = P.itensDoCarrinho({ A: 2, B: 3 }, lista);
+assert.equal(P.somar(itens), 1610); // 0,1 x 3 sem erro de arredondamento
+assert.equal(P.reais(123450), 'R$ 1.234,50');
+
+const casa = { nome: 'Ana', entrega: 'casa', rua: 'Rua X, 10', bairro: 'Centro' };
+assert.deepEqual(P.validar(casa, 2000, 2000), {});
+assert.deepEqual(P.validar(casa, 1999, 2000), { minimo: 'Faltam R$ 0,01 para o pedido mínimo de entrega.' });
+assert.deepEqual(P.validar({ nome: 'Ana', entrega: 'loja' }, 100, 2000), {});
+assert.deepEqual(Object.keys(P.validar({ nome: ' ' }, 100, 2000)), ['nome', 'entrega']);
+assert.deepEqual(Object.keys(P.validar({ nome: 'A', entrega: 'casa' }, 9999, 2000)), ['rua', 'bairro']);
+
+const m = P.mensagem(itens, { ...casa, complemento: 'Ap 1', observacao: 'Sem\nsacola' }, 'Av. Y, 1');
+assert.equal(m, '*Pedido pelo cardápio*\nNome: Ana\n\n2x A nome (A): R$ 15,80\n3x B nome (B): R$ 0,30\n\n*Total dos produtos: R$ 16,10*\n\n'
+  + '*Receber em casa*\nEndereço: Rua X, 10, Centro\nComplemento: Ap 1\nEntrega paga por mim, valor a combinar.\n\nObservação: Sem sacola');
+assert.match(P.mensagem(itens, { nome: 'Ana', entrega: 'loja', rua: 'antiga' }, 'Av. Y, 1'), /\*Retirar na loja\*\nAv\. Y, 1$/);
+const url = new URL(P.linkWhatsapp('5511', 'a & b\n#ç'));
+assert.equal(url.pathname, '/5511'); assert.equal(url.searchParams.get('text'), 'a & b\n#ç');
+console.log('pedido ok');
