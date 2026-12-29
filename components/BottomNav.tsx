@@ -1,6 +1,6 @@
 'use client';
 
-import { LayoutDashboard, Package2, BarChart3, LogIn, Wallet, Settings, Users } from 'lucide-react';
+import { LayoutDashboard, Package2, BarChart3, LogIn, Wallet, Settings, Users, ShoppingBag } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { motion } from 'motion/react';
 import { useViewMode } from '@/lib/view-mode';
@@ -18,6 +18,7 @@ const navItems = [
   { icon: LogIn,           label: 'Entrada',     key: 'Entrada de Mercadoria' },
   { icon: Wallet,          label: 'Finanças',    key: 'Controle Financeiro' },
   { icon: Users,           label: 'RH',          key: 'Recursos Humanos' },
+  { icon: ShoppingBag,     label: 'Loja',        key: 'E-commerce' },
   { icon: Settings,        label: 'Config.',     key: 'Configurações' },
 ];
 
@@ -32,14 +33,14 @@ export function BottomNav({ activeTab, setActiveTab }: BottomNavProps) {
     )}>
       {/* Pill container — amarelo no light, escuro no dark */}
       <div className="flex items-center bg-[#FFF8C0] dark:bg-[#2E2E28] border border-[#E8D800] dark:border-white/[0.07] rounded-[28px] px-1 py-1 shadow-lg shadow-[#C8A000]/15 dark:shadow-black/30">
-        {navItems.filter(item => isAdmin || item.key !== 'Controle Financeiro').map((item) => {
+        {navItems.filter(item => isAdmin || (item.key !== 'Controle Financeiro' && item.key !== 'E-commerce')).map((item) => {
           const isActive = activeTab === item.key;
           return (
             <button
               key={item.key}
               onClick={() => setActiveTab(item.key)}
               className={cn(
-                'flex flex-col items-center justify-center gap-[3px] flex-1 py-2 px-1 rounded-[22px] relative transition-all duration-200',
+                'flex flex-col items-center justify-center gap-[3px] flex-1 py-2 px-0.5 rounded-[22px] relative transition-all duration-200',
                 isActive
                   ? 'bg-[#D81E1E]/10 dark:bg-[#D81E1E]/15'
                   : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.04]'

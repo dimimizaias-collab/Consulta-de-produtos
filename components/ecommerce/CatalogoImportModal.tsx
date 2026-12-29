@@ -8,8 +8,8 @@ import { supabase } from '@/lib/supabase';
 import { lerPlanilhaCardapio, type ItemPlanilha } from '@/lib/cardapioPlanilha';
 import {
   barChipCls, barCls, barSubtitleCls, barTitleCls, btnCls, btnPrimaryCls, closeBtnCls, footerCls, modalBackdropCls, modalCls, sectionCls,
-} from '../labelUi';
-import { fmtPreco } from './CardapioManager';
+} from '@/components/inventory/labelUi';
+import { fmtPreco } from './EcommercePage';
 
 interface Lado { no_cardapio: boolean; nome: string | null; categoria: string | null; publicar: boolean; tem_registro: boolean; preco: number | null }
 interface ItemPrevia { linha: number; id: string; nome_cadastro: string; quantidade: number; antes: Lado; depois: Lado; mudou: boolean }
@@ -26,7 +26,7 @@ function Troca({ de, para }: { de: string; para: string }) {
   return <><span className="text-on-surface/45 line-through">{de}</span> <b>{para}</b></>;
 }
 
-export function CardapioImportModal({ companyId, companyName, onClose, onChanged }: {
+export function CatalogoImportModal({ companyId, companyName, onClose, onChanged }: {
   companyId: string;
   companyName: string;
   onClose: () => void;
@@ -51,7 +51,7 @@ export function CardapioImportModal({ companyId, companyName, onClose, onChanged
   useEffect(() => { carregarUltima(); }, [carregarUltima]);
 
   const mensagemErro = (e: { code?: string; message: string }) => e.code === 'PGRST202'
-    ? 'Importação ainda não configurada no banco. Rode a migração 20261230_cardapio_importacao.sql no Supabase.'
+    ? 'Importação ainda não configurada no banco. Rode a migração 20261229_cardapio_publico.sql no Supabase.'
     : e.message;
 
   const abrir = async (file: File | undefined) => {
@@ -98,7 +98,7 @@ export function CardapioImportModal({ companyId, companyName, onClose, onChanged
     if (error) { setErro(mensagemErro(error)); setDesfazendo(null); return; }
     if (!confirmar) { setDesfazendo(data); return; }
     setDesfazendo(null);
-    setSucesso(`Importação desfeita: ${data.cardapio} item(ns) do cardápio e ${data.precos} preço(s) restaurados. ${data.mantidos.length} mantido(s).`);
+    setSucesso(`Importação desfeita: ${data.cardapio} item(ns) do catálogo e ${data.precos} preço(s) restaurados. ${data.mantidos.length} mantido(s).`);
     carregarUltima(); onChanged();
   };
 
@@ -113,11 +113,11 @@ export function CardapioImportModal({ companyId, companyName, onClose, onChanged
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div className={modalBackdropCls} onClick={ocupado ? undefined : onClose} />
-      <div role="dialog" aria-modal="true" aria-label="Importar planilha do cardápio" className={cn(modalCls, 'max-w-5xl')}>
+      <div role="dialog" aria-modal="true" aria-label="Importar planilha do catálogo" className={cn(modalCls, 'max-w-5xl')}>
         <div className={barCls}>
           <div className={barChipCls}><FileSpreadsheet size={15} strokeWidth={2.5} /></div>
           <div className="flex-1 min-w-0">
-            <p className={barTitleCls}>Importar planilha do cardápio</p>
+            <p className={barTitleCls}>Importar planilha do catálogo</p>
             <p className={barSubtitleCls}>{companyName}</p>
           </div>
           <button type="button" onClick={onClose} disabled={ocupado} aria-label="Fechar" className={closeBtnCls}><X size={14} strokeWidth={2.5} /></button>
@@ -149,7 +149,7 @@ export function CardapioImportModal({ companyId, companyName, onClose, onChanged
             <>
               <p>
                 <b>{previa.itens.length}</b> produtos na planilha, <b>{mudam.length}</b> com mudança. <b>{resumo.precos}</b> preços mudam
-                ({resumo.novos} sem registro nesta loja). <b>{resumo.publicar}</b> marcados para o cardápio
+                ({resumo.novos} sem registro nesta loja). <b>{resumo.publicar}</b> marcados para o catálogo
                 {resumo.semCaixa > 0 && <>, dos quais <b>{resumo.semCaixa}</b> sem saldo em caixas</>}.
               </p>
               <p className="text-on-surface/55">
@@ -203,7 +203,7 @@ export function CardapioImportModal({ companyId, companyName, onClose, onChanged
               ) : (
                 <>
                   <p>
-                    Voltam aos valores antigos: <b>{desfazendo.cardapio}</b> item(ns) do cardápio e <b>{desfazendo.precos}</b> preço(s).
+                    Voltam aos valores antigos: <b>{desfazendo.cardapio}</b> item(ns) do catálogo e <b>{desfazendo.precos}</b> preço(s).
                     {desfazendo.mantidos.length > 0 && <> <b>{desfazendo.mantidos.length}</b> ficam como estão, porque foram alterados depois:</>}
                   </p>
                   {desfazendo.mantidos.length > 0 && (

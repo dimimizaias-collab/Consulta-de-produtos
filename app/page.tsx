@@ -25,6 +25,7 @@ import { DiscrepancyModal, discrepancyHistory } from '@/components/requests/Disc
 import { QuickEditItemModal, observationReasonLabel } from '@/components/requests/QuickEditItemModal';
 import { LabelPrintModal, TEMPLATE_LABELS, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
 // Pedidos de Compra — DESATIVADO da navegação (ver components/Sidebar.tsx). Import e componente mantidos para reativação futura.
+import { EcommercePage } from '@/components/ecommerce/EcommercePage';
 import { PurchaseOrderManager } from '@/components/orders/PurchaseOrderManager';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { FinanceManager } from '@/components/finance/FinanceManager';
@@ -761,7 +762,7 @@ export default function Page() {
   const isAdminRole = userRole === null || userRole === 'admin';
   // Controle Financeiro é só para admin: quem não é admin volta para o Estoque.
   useEffect(() => {
-    if (userRole && userRole !== 'admin' && activeTab === 'Controle Financeiro') setActiveTab('Inventory');
+    if (userRole && userRole !== 'admin' && (activeTab === 'Controle Financeiro' || activeTab === 'E-commerce')) setActiveTab('Inventory');
   }, [userRole, activeTab]);
   const colaboradorReadyRef = useRef<Promise<void> | null>(null);
   // Preenchido quando a nota aberta está travada por outra pessoa — dispara o overlay
@@ -8287,6 +8288,8 @@ export default function Page() {
                     onGoToFinance={() => setActiveTab('Controle Financeiro')}
                   />
                 )
+            ) : activeTab === 'E-commerce' ? (
+                <EcommercePage />
             ) : activeTab === 'Notificações' ? (
                 <NotificationsPage
                   notifications={appNotifications}

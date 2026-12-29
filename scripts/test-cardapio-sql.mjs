@@ -38,7 +38,6 @@ await db.exec(ler('migrations/20261128_estoque_por_loja.sql'));
 await db.exec(ler('migrations/20261128_estoque_scan_code.sql'));
 await db.exec(ler('migrations/20261202_estoque_movimentacoes.sql'));
 await db.exec(ler('migrations/20261229_cardapio_publico.sql'));
-await db.exec(ler('migrations/20261230_cardapio_importacao.sql'));
 
 const LOJA = id(1), OUTRA = id(2);
 await db.query(`INSERT INTO companies VALUES ($1,'Padrão','',  '2025-01-01'), ($2,'Outra','', '2026-01-01')`, [LOJA, OUTRA]);
@@ -114,12 +113,12 @@ await teste('margem de segurança e teto', async () => {
   const outra = await cardapio(LOJA, 0, 4);
   assert.deepEqual([1, 3, 500].map(q => achar(outra, p[q])?.disponivel), [1, 3, 4]);
 });
-await teste('só os 7 campos, foto só https e categoria padrão', async () => {
+await teste('só os campos previstos, foto só https e categoria padrão', async () => {
   const https = await produto({ image: ' https://x.test/a.png ', composicao: 'Vidro' }, { 11: 9 });
   const http = await produto({ image: 'http://x.test/a.png', category: null }, { 11: 9 });
   const local = await produto({ image: '/icons/a.png' }, { 11: 9 });
   const lista = await cardapio();
-  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['categoria', 'codigo', 'detalhe', 'disponivel', 'foto', 'nome', 'preco']);
+  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['caracteristicas', 'categoria', 'codigo', 'detalhe', 'disponivel', 'especificacoes', 'foto', 'nome', 'preco']);
   assert.equal(achar(lista, https).foto, 'https://x.test/a.png');
   assert.equal(achar(lista, https).detalhe, 'Vidro');
   assert.equal(achar(lista, http).foto, null);
@@ -227,6 +226,23 @@ await teste('só aparece com publicar = sim, com o nome e a categoria do cardáp
   assert.equal(lista.find(i => i.codigo === sim.sku).categoria, 'Geral');
   await db.query(`INSERT INTO cardapio_produtos (company_id, product_id, nome) VALUES ($1, $2, 'x')`, [LOJA, sem.id]);
   assert.equal((await db.query('SELECT publicar FROM cardapio_produtos WHERE product_id = $1', [sem.id])).rows[0].publicar, false);
+});
+await teste('características e especificações: só da loja, sem vazios nem chaves extras', async () => {
+  const p = await produto({}, { 11: 9, 21: 9 }, 5);
+  await db.query(`UPDATE cardapio_produtos SET caracteristicas = '[" Azul ", ""]',
+    especificacoes = '[{"nome":"Material","valor":"Vidro","interno":"x"},{"nome":"Cor","valor":" "},7]' WHERE product_id = $1 AND company_id = $2`, [p.id, LOJA]);
+  const i = achar(await cardapio(), p);
+  assert.deepEqual([i.caracteristicas, i.especificacoes], [['Azul'], [{ nome: 'Material', valor: 'Vidro' }]]);
+  assert.deepEqual((await cardapio(OUTRA)).find(x => x.codigo === p.sku).especificacoes, []);
+  await assert.rejects(db.query(`UPDATE cardapio_produtos SET especificacoes = '{}' WHERE product_id = $1`, [p.id]), /check/);
+});
+await teste('desfazer importação não apaga item detalhado depois', async () => {
+  const p = await produto({ publicar: null }, { 21: 9 }, 5);
+  const itens = [linha(p)];
+  const { importacao } = await importar(itens, (await importar(itens)).assinatura);
+  await db.query(`UPDATE cardapio_produtos SET caracteristicas = '["Azul"]' WHERE product_id = $1`, [p.id]);
+  assert.deepEqual((await desfazer(importacao)).mantidos.map(m => m.motivo), ['dados do cardápio alterados depois']);
+  assert.deepEqual((await foto(p)).cardapio.length, 1);
 });
 await teste('acesso: anon nada; só admin ativo (ou sem registro) altera', async () => {
   const p = await produto({}, { 21: 9 }, 5);

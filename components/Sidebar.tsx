@@ -8,7 +8,8 @@ import {
   LogIn,
   Wallet,
   Bell,
-  Users
+  Users,
+  ShoppingBag
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useViewMode } from '@/lib/view-mode';
@@ -31,6 +32,7 @@ export const NAV_ITEMS = [
   { icon: LogIn,           label: 'Entrada de Mercadoria' },
   { icon: Wallet,          label: 'Controle Financeiro' },
   { icon: Users,           label: 'Recursos Humanos' },
+  { icon: ShoppingBag,     label: 'E-commerce' },
   { icon: Bell,            label: 'Notificações', hasBadge: true },
   { icon: Settings,        label: 'Configurações' },
 ] as const;
@@ -48,7 +50,7 @@ export function getNavIcon(label: string) {
 // cor/borda dele — o logo (e o botão de ocultar o menu) fica no canto esquerdo do cabeçalho.
 export function Sidebar({ activeTab, setActiveTab, isCollapsed = false, unreadNotifications = 0 }: SidebarProps) {
   const { isAdmin } = useCurrentRole();
-  const visibleNav = NAV_ITEMS.filter(i => isAdmin || i.label !== 'Controle Financeiro');
+  const visibleNav = NAV_ITEMS.filter(i => isAdmin || (i.label !== 'Controle Financeiro' && i.label !== 'E-commerce'));
   const { isMobileView } = useViewMode();
 
   if (isMobileView || isCollapsed) return null;

@@ -9,6 +9,8 @@ export interface CardapioItem {
   preco: number;
   foto: string | null;
   disponivel: number;
+  caracteristicas: string[];
+  especificacoes: { nome: string; valor: string }[];
 }
 export interface CardapioLista { atualizado_em: string; produtos: CardapioItem[] }
 

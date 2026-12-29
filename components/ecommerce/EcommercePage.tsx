@@ -1,0 +1,223 @@
+'use client';
+
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Building2, Edit2, FileSpreadsheet, ImageOff, Loader2, Search } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { supabase } from '@/lib/supabase';
+import { useCompanyScope } from '@/lib/company-scope';
+import { btnCls, inputCls, sectionCls, segBtnCls, segCls } from '@/components/inventory/labelUi';
+import { CatalogoImportModal } from './CatalogoImportModal';
+import { ProdutoCatalogoModal } from './ProdutoCatalogoModal';
+
+export interface Especificacao { nome: string; valor: string }
+
+/** Item de cardapio_lista(): nas caixas da loja ou já configurado no catálogo. */
+export interface ItemCatalogo {
+  id: string;
+  nome_cadastro: string;
+  sku: string | null;
+  ean: string | null;
+  foto: string | null;
+  /** null = ainda não configurado: vale o nome do cadastro. */
+  nome: string | null;
+  categoria: string | null;
+  publicar: boolean;
+  caracteristicas: string[];
+  especificacoes: Especificacao[];
+  preco: number | null;
+  quantidade: number;
+}
+/** O que a página grava. Sem características/especificações, o banco mantém as que já existem. */
+export type CamposCatalogo = { nome: string; categoria: string | null; publicar: boolean }
+  & Partial<Pick<ItemCatalogo, 'caracteristicas' | 'especificacoes'>>;
+type Filtro = 'todos' | 'ativos' | 'pendentes' | 'inativos';
+
+// Mesma margem padrão do servidor (CARDAPIO_MARGEM): até este saldo o produto não aparece ao cliente.
+const MARGEM = 2;
+const STORAGE_KEY = 'ecommerce-company';
+
+export const fmtPreco = (v: number | null) =>
+  v && v > 0 ? Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : 'sem preço';
+
+/** Por que um produto ativo não aparece ao cliente. */
+const pendencia = (i: ItemCatalogo): string | null =>
+  !i.publicar ? null : !(Number(i.preco) > 0) ? 'sem preço' : i.quantidade <= MARGEM ? 'saldo baixo' : null;
+
+const Linha = memo(function Linha({ item, onSalvar, onEditar }: {
+  item: ItemCatalogo;
+  onSalvar: (id: string, campos: CamposCatalogo) => Promise<string | null>;
+  onEditar: (item: ItemCatalogo) => void;
+}) {
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState('');
+  const nome = item.nome ?? item.nome_cadastro;
+  const aviso = pendencia(item);
+  const detalhes = item.caracteristicas.length + item.especificacoes.length;
+
+  const alternar = async () => {
+    setSalvando(true);
+    setErro(await onSalvar(item.id, { nome, categoria: item.categoria, publicar: !item.publicar }) ?? '');
+    setSalvando(false);
+  };
+
+  return (
+    <div className="flex items-center gap-3 px-3 py-2 bg-white dark:bg-[#1E1E18] border-b border-[#E0D8BF] dark:border-white/[0.10]">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={item.publicar}
+        aria-label={`${nome} no catálogo`}
+        title={item.publicar ? 'Ativo no catálogo' : 'Fora do catálogo'}
+        disabled={salvando}
+        onClick={alternar}
+        className={cn('relative w-10 h-[22px] shrink-0 rounded-full transition-colors disabled:opacity-50', item.publicar ? 'bg-emerald-600' : 'bg-on-surface/20')}
+      >
+        <span className={cn('absolute top-[3px] left-[3px] w-4 h-4 rounded-full bg-white transition-transform', item.publicar && 'translate-x-[18px]')} />
+      </button>
+      <div className="w-11 h-11 shrink-0 flex items-center justify-center overflow-hidden bg-on-surface/5 text-on-surface/25">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {item.foto ? <img src={item.foto} alt="" loading="lazy" className="w-full h-full object-contain" /> : <ImageOff size={16} />}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="line-clamp-2 sm:line-clamp-1 break-words text-[13px] leading-tight font-bold text-on-surface">{nome}</p>
+        <p className="truncate text-[11px] font-semibold text-on-surface/50">
+          {item.categoria ?? 'Sem categoria'}{detalhes > 0 && ` · ${detalhes} detalhe${detalhes > 1 ? 's' : ''}`}{item.sku && ` · SKU ${item.sku}`}
+        </p>
+        {erro && <p className="text-[11px] font-bold text-[#D81E1E]">{erro}</p>}
+      </div>
+      <div className="shrink-0 text-right whitespace-nowrap text-[12px] font-bold text-on-surface tabular-nums">
+        <p>{fmtPreco(item.preco)}</p>
+        <p className={aviso ? 'text-[#92400E] dark:text-[#FCD34D]' : 'text-on-surface/45'} title={aviso ? 'Ativo, mas não aparece ao cliente' : undefined}>
+          {aviso === 'saldo baixo' ? `saldo baixo: ${item.quantidade}` : `${item.quantidade} un.`}
+        </p>
+      </div>
+      <button type="button" onClick={() => onEditar(item)} aria-label={`Editar ${nome}`} className={cn(btnCls, 'shrink-0 px-3')}>
+        <Edit2 size={13} /> <span className="hidden sm:inline">Editar</span>
+      </button>
+    </div>
+  );
+});
+
+export function EcommercePage() {
+  const { company, companies } = useCompanyScope();
+  const [escolhida, setEscolhida] = useState<string | null>(null);
+  useEffect(() => { try { setEscolhida(localStorage.getItem(STORAGE_KEY)); } catch {} }, []);
+  // A loja do catálogo é lembrada aqui e não muda o "Visualizar dados de" das outras páginas.
+  const loja = companies.find(c => c.id === escolhida) ?? company ?? (companies.length === 1 ? companies[0] : null);
+  const escolher = (id: string) => {
+    setEscolhida(id);
+    try { localStorage.setItem(STORAGE_KEY, id); } catch {}
+  };
+
+  return (
+    <div className="!mt-0 space-y-3">
+      <label className="flex flex-wrap items-center gap-2 text-[12px] font-bold text-on-surface/60">
+        <Building2 size={14} /> Loja do catálogo
+        <select value={loja?.id ?? ''} onChange={e => escolher(e.target.value)} className={cn(inputCls, 'w-auto max-w-full')}>
+          <option value="" disabled>Escolha a loja</option>
+          {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia}</option>)}
+        </select>
+      </label>
+      {loja && <Catalogo key={loja.id} companyId={loja.id} companyName={loja.nome_fantasia} />}
+    </div>
+  );
+}
+
+function Catalogo({ companyId, companyName }: { companyId: string; companyName: string }) {
+  const [itens, setItens] = useState<ItemCatalogo[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState('');
+  const [busca, setBusca] = useState('');
+  const [filtro, setFiltro] = useState<Filtro>('todos');
+  const [categoria, setCategoria] = useState('');
+  const [importando, setImportando] = useState(false);
+  const [editando, setEditando] = useState<ItemCatalogo | null>(null);
+
+  const carregar = useCallback(async () => {
+    setErro('');
+    const { data, error } = await supabase.rpc('cardapio_lista', { p_company: companyId });
+    if (error) {
+      console.error('[e-commerce] lista', error);
+      setErro(error.code === 'PGRST202'
+        ? 'O catálogo ainda não foi criado no banco. Rode 20261229_cardapio_publico.sql no Supabase.'
+        : `Não foi possível carregar o catálogo: ${error.message}`);
+    } else setItens(data ?? []);
+    setCarregando(false);
+  }, [companyId]);
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const salvar = useCallback(async (id: string, campos: CamposCatalogo): Promise<string | null> => {
+    // .select() confirma a gravação: sem permissão, o banco pode não devolver erro.
+    const { data, error } = await supabase.from('cardapio_produtos')
+      .upsert({ company_id: companyId, product_id: id, ...campos, updated_at: new Date().toISOString() }, { onConflict: 'company_id,product_id' })
+      .select('product_id');
+    if (error || !data?.length) {
+      console.error('[e-commerce] salvar', error);
+      return `Não foi salvo: ${error?.message ?? 'sem permissão.'}`;
+    }
+    setItens(prev => prev.map(i => (i.id === id ? { ...i, ...campos } : i)));
+    return null;
+  }, [companyId]);
+
+  const categorias = useMemo(
+    () => Array.from(new Set(itens.map(i => i.categoria).filter((c): c is string => !!c))).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    [itens],
+  );
+  const contagem = useMemo(() => ({
+    todos: itens.length,
+    ativos: itens.filter(i => i.publicar).length,
+    pendentes: itens.filter(pendencia).length,
+    inativos: itens.filter(i => !i.publicar).length,
+  }), [itens]);
+  const visiveis = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return itens.filter(i =>
+      (filtro === 'todos' || (filtro === 'pendentes' ? !!pendencia(i) : i.publicar === (filtro === 'ativos')))
+      && (!categoria || i.categoria === categoria)
+      && (!q || [i.nome, i.nome_cadastro, i.sku, i.ean].some(v => v?.toLowerCase().includes(q))));
+  }, [itens, busca, filtro, categoria]);
+
+  if (erro) {
+    return (
+      <p className="flex items-start gap-2 px-3 py-2.5 border border-[#D81E1E]/30 bg-[#D81E1E]/[0.06] text-[12px] font-bold text-[#D81E1E]">
+        <AlertTriangle size={14} className="shrink-0 mt-px" /> {erro}
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-64">
+          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 pointer-events-none" />
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, SKU ou EAN…" className={cn(inputCls, 'pl-8')} />
+        </div>
+        <select value={categoria} onChange={e => setCategoria(e.target.value)} aria-label="Filtrar por categoria" className={cn(inputCls, 'w-auto')}>
+          <option value="">Todas as categorias</option>
+          {categorias.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <div className={cn(segCls, 'flex-wrap !shrink max-w-full')}>
+          {([['todos', 'Todos'], ['ativos', 'Ativos'], ['pendentes', 'Ativos que não aparecem'], ['inativos', 'Inativos']] as const).map(([v, rotulo]) => (
+            <button key={v} type="button" onClick={() => setFiltro(v)} className={segBtnCls(filtro === v)}>{rotulo} ({contagem[v]})</button>
+          ))}
+        </div>
+        <button type="button" onClick={() => setImportando(true)} disabled={carregando} className={cn(btnCls, 'sm:ml-auto')}>
+          <FileSpreadsheet size={14} /> Importar planilha
+        </button>
+      </div>
+
+      <div className={sectionCls}>
+        {carregando ? (
+          <div className="flex justify-center py-10"><Loader2 size={18} className="animate-spin text-on-surface/30" /></div>
+        ) : visiveis.length === 0 ? (
+          <p className="py-10 text-center text-[12px] font-semibold text-on-surface/45">
+            {itens.length === 0 ? 'Nenhum produto nas caixas desta loja.' : 'Nenhum produto com esse filtro.'}
+          </p>
+        ) : visiveis.map(i => <Linha key={i.id} item={i} onSalvar={salvar} onEditar={setEditando} />)}
+      </div>
+
+      {editando && <ProdutoCatalogoModal item={editando} categorias={categorias} onSalvar={salvar} onClose={() => setEditando(null)} />}
+      {importando && <CatalogoImportModal companyId={companyId} companyName={companyName} onClose={() => setImportando(false)} onChanged={carregar} />}
+    </div>
+  );
+}

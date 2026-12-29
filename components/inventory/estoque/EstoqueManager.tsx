@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  ScanLine, Plus, Edit2, Trash2, Printer, Package, Search, LayoutGrid, Map, X, Building2, Loader2, AlertTriangle, Barcode, BookOpen,
+  ScanLine, Plus, Edit2, Trash2, Printer, Package, Search, LayoutGrid, Map, X, Building2, Loader2, AlertTriangle, Barcode,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
@@ -12,9 +12,8 @@ import { AddEditBoxModal, type StorageBox } from './AddEditBoxModal';
 import { BoxDetailModal } from './BoxDetailModal';
 import { BoxLabelModal } from './BoxLabelModal';
 import { PlantaManager } from './PlantaManager';
-import { CardapioManager } from './CardapioManager';
 
-type EstoqueView = 'planta' | 'mapa' | 'buscar' | 'cardapio';
+type EstoqueView = 'planta' | 'mapa' | 'buscar';
 
 interface EstoqueManagerProps {
   products: any[];
@@ -48,7 +47,7 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
 
   const [view, setView] = useState<EstoqueView>('planta');
   // A busca de produto da barra também funciona em "Sem loja"; o resto fica no Mapa.
-  const activeView: EstoqueView = legacyMode && view !== 'buscar' ? 'mapa' : view === 'cardapio' && !isAdmin ? 'planta' : view;
+  const activeView: EstoqueView = legacyMode && view !== 'buscar' ? 'mapa' : view;
   // Vista de onde o usuário veio antes de digitar na busca de produto (volta para ela ao limpar).
   const viewBeforeSearch = useRef<EstoqueView>('planta');
 
@@ -302,8 +301,7 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
 
         {!legacyMode && (
           <div className="flex border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18]">
-            {([['planta', 'Planta', Map], ['mapa', 'Mapa', LayoutGrid], ['buscar', 'Buscar produto', Search], ['cardapio', 'Cardápio', BookOpen]] as const)
-              .filter(([v]) => v !== 'cardapio' || isAdmin).map(([v, label, Icon], i) => (
+            {([['planta', 'Planta', Map], ['mapa', 'Mapa', LayoutGrid], ['buscar', 'Buscar produto', Search]] as const).map(([v, label, Icon], i) => (
               <button
                 key={v}
                 onClick={() => setView(v)}
@@ -354,11 +352,6 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
           onEditShelf={openEditShelf}
           onCreateShelf={openNewShelf}
         />
-      )}
-
-      {/* ─── CARDÁPIO (só admin) ─── */}
-      {activeView === 'cardapio' && company && (
-        <CardapioManager key={company.id} companyId={company.id} companyName={company.nome_fantasia} />
       )}
 
       {/* ─── MAPA ─── */}
