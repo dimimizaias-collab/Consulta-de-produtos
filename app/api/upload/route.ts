@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { supabaseAdmin } from '@/lib/supabase';
+import { isLoggedIn } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
   try {
+    // O envio usa a service role (ignora RLS), então o login é conferido aqui, antes de ler o arquivo.
+    if (!(await isLoggedIn())) {
+      return NextResponse.json({ error: 'Sessão expirada. Entre novamente para enviar imagens.' }, { status: 401 });
+    }
+
     const formData = await request.formData();
     const file = formData.get('file') as File;
 

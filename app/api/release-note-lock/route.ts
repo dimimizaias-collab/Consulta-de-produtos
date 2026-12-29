@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
+import { isLoggedIn } from '@/lib/api-auth';
 
 // Liberação do lock de edição de uma nota via navigator.sendBeacon, disparada no
 // beforeunload/pagehide (fechar aba, atualizar página) — um fetch normal pode ser
@@ -8,6 +9,11 @@ import { supabaseAdmin } from '@/lib/supabase';
 // depois de alguns minutos sem renovação.
 export async function POST(request: NextRequest) {
   try {
+    // O beacon é da mesma origem, então leva o cookie da sessão.
+    if (!(await isLoggedIn())) {
+      return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
+    }
+
     const body = await request.text();
     const { noteId, colaboradorId } = JSON.parse(body || '{}');
     if (!noteId || !colaboradorId) {

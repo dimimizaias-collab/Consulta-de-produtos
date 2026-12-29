@@ -1,5 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { supabaseAdmin } from '@/lib/supabase';
+
+// Nome de usuário que não existe também passa pela conferência de senha, com este e-mail, para
+// resposta e tempo não revelarem quais usuários existem.
+const EMAIL_INEXISTENTE = 'usuario-inexistente@login.invalid';
+
+// O nome de usuário vira e-mail só aqui no servidor; o e-mail nunca volta para quem não entrou.
+async function resolveEmail(login: string): Promise<string> {
+  if (login.includes('@')) return login;
+  const { data } = await supabaseAdmin
+    .from('usuarios')
+    .select('email')
+    .eq('username', login.toLowerCase())
+    .maybeSingle();
+  return data?.email ?? EMAIL_INEXISTENTE;
+}
 
 // Login feito no servidor, não no cliente.
 //
@@ -17,11 +33,15 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 // de resolver o fetch — sem depender de timing. Isso remove a classe inteira
 // do bug em vez de só torná-la menos provável.
 export async function POST(request: NextRequest) {
-  const { email, password } = await request.json();
-  if (!email || !password) {
-    return NextResponse.json({ error: 'E-mail e senha são obrigatórios.' }, { status: 400 });
+  const body = await request.json().catch(() => null);
+  // `email` é o nome antigo do campo: abas abertas antes da atualização ainda mandam assim.
+  const login = body?.login ?? body?.email;
+  const password = body?.password;
+  if (typeof login !== 'string' || typeof password !== 'string' || !login.trim() || !password) {
+    return NextResponse.json({ error: 'Usuário e senha são obrigatórios.' }, { status: 400 });
   }
 
+  const email = await resolveEmail(login.trim());
   const supabase = await createServerSupabaseClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
 

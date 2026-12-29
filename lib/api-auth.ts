@@ -23,3 +23,20 @@ export async function getApiCaller(): Promise<ApiCaller | null> {
 
   return { authUserId: user.id, usuarioId: data.id, role: data.role };
 }
+
+/**
+ * Há alguém logado? Para rotas que só exigem login, sem papel. Conta sem registro em `usuarios`
+ * passa, porque o app a trata como admin (ver lib/current-role.ts); usuário inativo não passa.
+ */
+export async function isLoggedIn(): Promise<boolean> {
+  const sb = await createServerSupabaseClient();
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return false;
+
+  const { data, error } = await supabaseAdmin
+    .from('usuarios')
+    .select('ativo')
+    .eq('auth_user_id', user.id)
+    .maybeSingle();
+  return !error && data?.ativo !== false;
+}

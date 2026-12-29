@@ -18,18 +18,6 @@ export function LoginForm() {
     setLoading(true);
     setError('');
     try {
-      let email = trimmed;
-      if (!trimmed.includes('@')) {
-        const res = await fetch(`/api/usuarios/resolve-login?username=${encodeURIComponent(trimmed)}`);
-        if (!res.ok) {
-          setError('Nome de usuário ou senha incorretos.');
-          setLoading(false);
-          return;
-        }
-        const data = await res.json();
-        email = data.email;
-      }
-
       // Login feito no servidor (app/api/auth/login) — a sessão chega via Set-Cookie
       // na resposta HTTP, não via document.cookie no cliente. Isso evita a race no
       // Safari em que a navegação começava antes do cookie ser persistido em disco
@@ -38,7 +26,7 @@ export function LoginForm() {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ login: trimmed, password }),
       });
       if (!res.ok) {
         setError('E-mail/usuário ou senha incorretos.');
