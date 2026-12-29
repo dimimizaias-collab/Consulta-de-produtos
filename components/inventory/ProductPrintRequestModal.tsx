@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Printer, Plus, Minus, ChevronDown, Send, Pencil, Eye, SlidersHorizontal, Users, Check } from 'lucide-react';
+import { X, Printer, Plus, Minus, ChevronDown, Send, Pencil, Eye, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   ELGIN_LABEL_W, ELGIN_LABEL_H,
@@ -15,6 +15,7 @@ import {
   type LabelTemplate, type LabelSize, type LabelOverrides, type PrintQueueSubmission,
 } from './LabelPrintModal';
 import { LabelEditModal } from './LabelEditModal';
+import { PrintAssigneePicker, type PrintRequestUser } from './PrintAssigneePicker';
 import {
   modalBackdropCls, modalCls, barCls, barChipCls, barTitleCls, barSubtitleCls, closeBtnCls,
   sectionCls, sectionHeadCls, sectionTitleCls, sectionCountCls, labelCls, inputCls, noSpinCls,
@@ -41,8 +42,7 @@ interface ProductPrintRequestModalProps {
   onSubmit: (payload: PrintQueueSubmission, meta: { assignees: PrintRequestUser[] }) => Promise<void> | void;
 }
 
-/** Usuário do sistema (id = hr_employees.id, o mesmo do colaborador logado). */
-export interface PrintRequestUser { id: string; nome: string }
+export type { PrintRequestUser };
 
 /** Um pedido feito (quem pediu, para quem, o quê) — guardado em requested_changes.solicitations. */
 export interface PrintSolicitation {
@@ -63,9 +63,6 @@ const readLastTemplate = (): LabelTemplate => {
 
 export function ProductPrintRequestModal({ product, priceCompanyId, priceCompanyName, users = [], currentUserId, onClose, onSubmit }: ProductPrintRequestModalProps) {
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
-  const [assigneeQuery, setAssigneeQuery] = useState('');
-  const toggleAssignee = (id: string) => setAssigneeIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
-  const filteredUsers = users.filter(u => !assigneeQuery.trim() || u.nome.toLowerCase().includes(assigneeQuery.trim().toLowerCase()));
   // Quem usa monta com key={produto} — cada abertura começa limpa, mas no último modelo
   // usado (quem pede costuma repetir o mesmo).
   const [template, setTemplate] = useState<LabelTemplate>(readLastTemplate);
@@ -247,54 +244,7 @@ export function ProductPrintRequestModal({ product, priceCompanyId, priceCompany
               </div>
 
               {/* Solicitar a — quem recebe o aviso em Notificações (na hora, via Realtime) */}
-              <div className={sectionCls}>
-                <div className={sectionHeadCls}>
-                  <Users size={12} strokeWidth={2.4} className="text-[#D81E1E] shrink-0" />
-                  <span className={sectionTitleCls}>Solicitar a</span>
-                  <span className={sectionCountCls}>{assigneeIds.length > 0 ? `${assigneeIds.length} selecionado${assigneeIds.length !== 1 ? 's' : ''}` : 'opcional'}</span>
-                </div>
-                <div className="p-2.5 flex flex-col gap-2">
-                  {users.length === 0 ? (
-                    <p className="text-[11px] font-semibold text-on-surface/40">Nenhum usuário disponível.</p>
-                  ) : (
-                    <>
-                      {users.length > 8 && (
-                        <input
-                          type="text"
-                          value={assigneeQuery}
-                          onChange={e => setAssigneeQuery(e.target.value)}
-                          placeholder="Buscar usuário…"
-                          className={cn(inputCls, 'h-[30px]')}
-                        />
-                      )}
-                      <div className="flex flex-wrap gap-1.5 max-h-[112px] overflow-y-auto">
-                        {filteredUsers.map(u => {
-                          const on = assigneeIds.includes(u.id);
-                          return (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() => toggleAssignee(u.id)}
-                              className={cn(
-                                'h-[28px] px-2.5 inline-flex items-center gap-1.5 border text-[11.5px] font-extrabold transition-colors active:scale-[0.97]',
-                                on
-                                  ? 'bg-[#D81E1E] border-[#D81E1E] text-white'
-                                  : 'border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-on-surface/70 hover:text-on-surface hover:border-[#CFC4A2]',
-                              )}
-                            >
-                              {on && <Check size={11} strokeWidth={3} />}
-                              {u.nome}{u.id === currentUserId ? ' (você)' : ''}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p className="text-[10px] font-semibold text-on-surface/40">
-                        Quem for marcado recebe um aviso em Notificações. Você é avisado quando o pedido for impresso.
-                      </p>
-                    </>
-                  )}
-                </div>
-              </div>
+              <PrintAssigneePicker users={users} currentUserId={currentUserId} value={assigneeIds} onChange={setAssigneeIds} />
 
               {/* Prévia */}
               <div className={sectionCls}>

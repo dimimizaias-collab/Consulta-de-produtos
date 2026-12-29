@@ -14,6 +14,7 @@ import {
 import { motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 import { Fragment, useState, useMemo } from 'react';
+import { BOX_LABEL_TEMPLATE } from '@/components/inventory/estoque/boxLabel';
 
 // ── Análise de Produtos: cruzamento com o histórico de notas ───────────────
 
@@ -142,7 +143,8 @@ const ROW = (idx: number) => cn(
 const CHILD = cn('[&_td]:h-[30px] text-[12px] text-on-surface/45', SUB);
 
 // Desde dez/2026 a página Requisições é só para pedidos de impressão (feitos pelo Editar
-// Produto, pelo botão de impressora do cartão do produto ou pela Fila de Impressão). Os
+// Produto, pelo botão de impressora do cartão do produto, pela Fila de Impressão ou pela
+// etiqueta da caixa no Estoque). Os
 // outros tipos que a tabela `requests` guarda (tarefas, rascunhos em lote, solicitações e
 // alterações de produto) continuam no banco, mas não aparecem aqui.
 const isPrintRequest = (rc: any) => !!rc?.is_print_queue;
@@ -152,11 +154,12 @@ const TEMPLATE_TITLES: Record<string, string> = {
   gondola: 'Gôndola',
   produto: 'Produto 40×40',
   produto40x20: 'Produto 40×20',
+  [BOX_LABEL_TEMPLATE]: 'Caixa',
 };
 
 interface RequestCenterProps {
   requests: any[];
-  /** Abre o pedido no módulo de Etiquetas (onde ele é conferido e impresso). */
+  /** Abre o pedido para conferir e imprimir (módulo de Etiquetas, ou a janela de caixas). */
   onEditRequest: (request: any) => void;
   onDeleteRequest: (requestId: string) => void;
   onDeleteMultiple?: (requestIds: string[]) => void;
@@ -213,7 +216,7 @@ export function RequestCenter({
       ...p,
       haystack: [
         TEMPLATE_TITLES[p.rc.template] || '',
-        ...(Array.isArray(p.rc.items) ? p.rc.items.map((it: any) => `${it.name || ''} ${it.ean || ''} ${it.sku || ''}`) : []),
+        ...(Array.isArray(p.rc.items) ? p.rc.items.map((it: any) => `${it.name || ''} ${it.ean || ''} ${it.sku || ''} ${it.scan_code || ''}`) : []),
       ].join(' ').toLowerCase(),
     })), [requests]);
 
@@ -339,6 +342,8 @@ export function RequestCenter({
     const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
     const companyName = rc.price_company_id ? companies.find(c => c.id === rc.price_company_id)?.nome_fantasia : null;
     const shown = 6;
+    const isBox = rc.template === BOX_LABEL_TEMPLATE;
+    const noun = `${isBox ? 'caixa' : 'produto'}${items.length !== 1 ? 's' : ''}`;
     // Quem pediu / para quem (campo "Solicitar a"), juntando os pedidos que caíram neste cartão.
     const solicitations: any[] = Array.isArray(rc.solicitations) ? rc.solicitations : [];
     const requesters = Array.from(new Set(solicitations.map(s => s.by_name).filter(Boolean))) as string[];
@@ -375,7 +380,7 @@ export function RequestCenter({
         <div className="flex-1 flex flex-col gap-2 px-3 pt-2 pb-3">
           <Title
             text={`${count} etiqueta${count !== 1 ? 's' : ''}`}
-            sub={`${items.length} produto${items.length !== 1 ? 's' : ''} · ${TEMPLATE_TITLES[rc.template] || 'Gôndola'}`}
+            sub={`${items.length} ${noun} · ${TEMPLATE_TITLES[rc.template] || 'Gôndola'}`}
           />
           {(requesters.length > 0 || assignees.length > 0) && (
             <div className="flex flex-col gap-0.5 text-[11px] font-semibold text-on-surface/55">
@@ -394,13 +399,13 @@ export function RequestCenter({
                   <span className="flex-1 min-w-0 truncate">{item.name || item.ean || item.sku || <span className="text-on-surface/30 italic">Sem descrição</span>}</span>
                   <span className={cn('text-[9px] font-black uppercase tracking-[0.04em] px-[5px] leading-4 border shrink-0',
                     item.size === 'half' || item.size === 'triple' ? 'border-[rgba(216,30,30,0.3)] text-[#D81E1E]' : cn(BORDER, 'text-on-surface/45'))}>
-                    {rc.template === 'gondola70x30' || rc.template === 'produto40x20' ? '' : item.size === 'half' ? 'Metade ' : item.size === 'triple' ? 'Código ' : 'Inteira '}×{item.qty}
+                    {isBox || rc.template === 'gondola70x30' || rc.template === 'produto40x20' ? '' : item.size === 'half' ? 'Metade ' : item.size === 'triple' ? 'Código ' : 'Inteira '}×{item.qty}
                   </span>
                 </div>
               ))}
               {items.length > shown && (
                 <div className={cn('h-7 flex items-center px-2.5 border-t text-[11px] italic text-on-surface/30', BORDER)}>
-                  +{items.length - shown} produtos
+                  +{items.length - shown} {isBox ? 'caixas' : 'produtos'}
                 </div>
               )}
             </div>
@@ -735,7 +740,7 @@ export function RequestCenter({
 
           {visibleRequests.length === 0 ? (
             parsedRequests.length === 0
-              ? <EmptyState icon={<Printer size={30} />} title="Nenhum pedido de impressão" text="Peça a impressão pelo Editar Produto (botão Pedir impressão), pelo botão de impressora no cartão do produto ou pela Fila de Impressão." />
+              ? <EmptyState icon={<Printer size={30} />} title="Nenhum pedido de impressão" text="Peça a impressão pelo Editar Produto (botão Pedir impressão), pelo botão de impressora no cartão do produto, pela Fila de Impressão ou pela etiqueta da caixa no Estoque." />
               : <EmptyState icon={<Search size={28} />} title="Nenhum pedido encontrado" text="Ajuste a busca." />
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2.5">

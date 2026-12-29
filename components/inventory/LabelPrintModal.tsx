@@ -940,6 +940,116 @@ interface LabelPrintModalProps {
   onProductUpdated?: (productId: string, patch: ProductCadastroPatch) => void;
 }
 
+export function buildGondolaCellHtml(product: any, layout: CellLayout, offsetX: number): string {
+  const code = product.ean || product.sku || '';
+  let bcDataUrl = '';
+  if (code) {
+    try { bcDataUrl = generateBarcodeDataUrl(code); } catch { /* skip barcode on error */ }
+  }
+  const boxStyle = (p: ElPos) => `left:${(p.x + offsetX).toFixed(2)}mm; top:${p.y.toFixed(2)}mm; width:${p.w.toFixed(2)}mm; height:${p.h.toFixed(2)}mm;`;
+
+  const nomeText = (product.name || '—').toUpperCase();
+  const refText = `REF ${productRef(product)}`;
+  const priceText = formatPriceValue(product.price ?? 0);
+  const dataText = dataImpressaoText();
+
+  // Nome cabe numa linha se der; senão quebra em 2 linhas — na Inteira sobe
+  // pra cima, na Metade empurra REF/código de barras/R$/preço pra baixo.
+  const nomeFit = fitNomeLayout(nomeText, layout, NOME_FONT_WEIGHT, NOME_FONT_FAMILY);
+  const shifted = liftHalfLayout(layout, shiftLayoutDown(layout, nomeFit.extraH), nomeFit.twoLines);
+  const nomeBoxStyle = `left:${(layout.nome.x + offsetX).toFixed(2)}mm; top:${nomeFit.yMm.toFixed(2)}mm; width:${layout.nome.w.toFixed(2)}mm; height:${nomeFit.hMm.toFixed(2)}mm;`;
+  const nomeDisplayText = nomeFit.twoLines
+    ? wrapToLines(nomeText, layout.nome.w, nomeFit.fontSizeMm, NOME_FONT_WEIGHT, NOME_FONT_FAMILY, 2).join('\n')
+    : nomeText;
+  const nomeWrapStyle = nomeFit.twoLines ? 'white-space: pre-line;' : '';
+  const refSize = fitFontSize(refText, shifted.ref.w, shifted.ref.h, 900, "'Courier New', monospace");
+  const rsSize = fitFontSize('R$', shifted.rs.w, shifted.rs.h, 800, 'Arial, Helvetica, sans-serif');
+  const priceFit = fitPriceWithUnit(priceText, product.price_unit, shifted.preco.w, shifted.preco.h, 'Arial, Helvetica, sans-serif');
+  const precoSize = priceFit.precoSize;
+  const precoHtml = priceFit.unitText
+    ? `<span class="preco-wrap"><span>${escapeHtml(priceText)}</span><span class="preco-un" style="font-size:${priceFit.unitSize.toFixed(2)}mm; margin-left:${priceFit.unitGap.toFixed(2)}mm;">${escapeHtml(priceFit.unitText)}</span></span>`
+    : escapeHtml(priceText);
+  const bcNumSize = code ? fitFontSize(code, shifted.barcode.w, shifted.barcode.h * (layout.bcNumRatio ?? 0.3), 700, "'Courier New', monospace") : 0;
+  const dataSize = fitFontSize(dataText, shifted.data.w, shifted.data.h, 400, 'Arial, Helvetica, sans-serif');
+
+  return `
+    <div class="cell-el nome" style="${nomeBoxStyle} font-size:${nomeFit.fontSizeMm.toFixed(2)}mm; ${nomeWrapStyle}">${escapeHtml(nomeDisplayText)}</div>
+    <div class="cell-el ref" style="${boxStyle(shifted.ref)} font-size:${refSize.toFixed(2)}mm;">${escapeHtml(refText)}</div>
+    <div class="cell-el barcode" style="${boxStyle(shifted.barcode)}">
+      ${bcDataUrl ? `<img class="bc-img" src="${bcDataUrl}" />` : ''}
+      ${code ? `<div class="bc-num" style="font-size:${bcNumSize.toFixed(2)}mm;">${escapeHtml(code)}</div>` : ''}
+    </div>
+    <div class="cell-el rs" style="${boxStyle(shifted.rs)} font-size:${rsSize.toFixed(2)}mm;">R$</div>
+    <div class="cell-el preco" style="${boxStyle(shifted.preco)} font-size:${precoSize.toFixed(2)}mm;">${precoHtml}</div>
+    <div class="cell-el data" style="${boxStyle(shifted.data)} font-size:${dataSize.toFixed(2)}mm;">${escapeHtml(dataText)}</div>
+  `;
+}
+
+// Documento de impressão da Elgin (gôndola inteira, metade ou 70×30) — mesmo
+// HTML pro modal e pra impressão direta do cartão do produto.
+function elginPrintDocHtml(title: string, pageW: number, pageH: number, labelsHtml: string): string {
+  return `
+      <html><head><title>${escapeHtml(title)}</title>
+      <style>
+        @font-face { font-family: 'Arimo'; font-weight: 400 700; src: url('${window.location.origin}${ARIMO_FONT_URL}') format('truetype'); }
+        @page { size: ${pageW}mm ${pageH}mm; margin: 0; }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Arial, Helvetica, sans-serif; }
+        .elgin-label {
+          position: relative; width: ${pageW}mm; height: ${pageH}mm;
+          page-break-after: always; overflow: hidden;
+        }
+        .elgin-label:last-child { page-break-after: auto; }
+        .cell-el { position: absolute; color: #141400; font-weight: 700; line-height: 1.05; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        .cell-el.nome { font-family: ${NOME_FONT_FAMILY}; font-weight: ${NOME_FONT_WEIGHT}; text-align: left; }
+        .cell-el.data { font-weight: 400; color: #3c3c3c; display: flex; align-items: center; justify-content: center; }
+        .cell-el.ref { font-family: 'Courier New', monospace; font-weight: 900; color: #3c3c3c; }
+        .cell-el.rs { display: flex; align-items: flex-start; justify-content: flex-end; }
+        .cell-el.preco { font-weight: 800; line-height: 0.85; overflow: visible; display: flex; align-items: center; justify-content: flex-end; }
+        .preco-wrap { display: inline-flex; align-items: baseline; }
+        .preco-un { line-height: 1; }
+        .cell-el.barcode { display: flex; flex-direction: column; white-space: normal; }
+        .bc-img { flex: 1 1 auto; width: 100%; min-height: 0; object-fit: fill; }
+        .bc-num { font-family: 'Courier New', monospace; font-weight: 700; color: #3c3c3c; text-align: center; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      </style></head>
+      <body>${labelsHtml}</body></html>
+    `;
+}
+
+// Impressão em 1 clique (botão do cartão do produto): monta 1 Etiqueta de
+// Gôndola 70×30 num iframe escondido e chama print() direto, sem abrir janela
+// nem o modal. O diálogo de impressão só some de verdade no Chrome aberto com
+// --kiosk-printing (vai direto pra impressora padrão, que deve ser a Elgin);
+// sem a flag o navegador ainda mostra o diálogo uma vez.
+export async function printGondolaDirect(product: any): Promise<void> {
+  await ensureArimoLoaded();
+  const html = elginPrintDocHtml(
+    'Etiqueta Gôndola 70x30',
+    GONDOLA70_W,
+    GONDOLA70_H,
+    `<div class="elgin-label">${buildGondolaCellHtml(product, GONDOLA70_LAYOUT, GONDOLA70_PRINT_OFFSET_X_MM)}</div>`,
+  );
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed; right:0; bottom:0; width:0; height:0; border:0; visibility:hidden;';
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  if (!doc || !win) { frame.remove(); return; }
+  doc.open();
+  doc.write(html);
+  doc.close();
+  await (doc.fonts?.load(`${NOME_FONT_WEIGHT} 16px Arimo`) ?? Promise.resolve()).catch(() => undefined);
+  await new Promise(r => setTimeout(r, 150));
+  win.focus();
+  win.print();
+  // print() bloqueia até o envio (kiosk) ou o fechamento do diálogo; o
+  // afterprint garante a limpeza mesmo quando não bloqueia.
+  const cleanup = () => setTimeout(() => frame.remove(), 1000);
+  win.addEventListener('afterprint', cleanup, { once: true });
+  setTimeout(cleanup, 60000);
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -1351,50 +1461,7 @@ export function LabelPrintModal({ isOpen, onClose, products, initialQueue, initi
   // ocupa só a esquerda (0–52,5mm) ou a direita (52,5–105mm) de um disparo de
   // 105mm — duas etiquetas Metade sempre são pareadas num mesmo disparo físico
   // (se sobrar uma sozinha, ela sai com a metade direita em branco).
-  const buildCellHtml = (product: any, layout: CellLayout, offsetX: number): string => {
-    const code = product.ean || product.sku || '';
-    let bcDataUrl = '';
-    if (code) {
-      try { bcDataUrl = generateBarcodeDataUrl(code); } catch { /* skip barcode on error */ }
-    }
-    const boxStyle = (p: ElPos) => `left:${(p.x + offsetX).toFixed(2)}mm; top:${p.y.toFixed(2)}mm; width:${p.w.toFixed(2)}mm; height:${p.h.toFixed(2)}mm;`;
-
-    const nomeText = (product.name || '—').toUpperCase();
-    const refText = `REF ${productRef(product)}`;
-    const priceText = formatPriceValue(product.price ?? 0);
-    const dataText = dataImpressaoText();
-
-    // Nome cabe numa linha se der; senão quebra em 2 linhas — na Inteira sobe
-    // pra cima, na Metade empurra REF/código de barras/R$/preço pra baixo.
-    const nomeFit = fitNomeLayout(nomeText, layout, NOME_FONT_WEIGHT, NOME_FONT_FAMILY);
-    const shifted = liftHalfLayout(layout, shiftLayoutDown(layout, nomeFit.extraH), nomeFit.twoLines);
-    const nomeBoxStyle = `left:${(layout.nome.x + offsetX).toFixed(2)}mm; top:${nomeFit.yMm.toFixed(2)}mm; width:${layout.nome.w.toFixed(2)}mm; height:${nomeFit.hMm.toFixed(2)}mm;`;
-    const nomeDisplayText = nomeFit.twoLines
-      ? wrapToLines(nomeText, layout.nome.w, nomeFit.fontSizeMm, NOME_FONT_WEIGHT, NOME_FONT_FAMILY, 2).join('\n')
-      : nomeText;
-    const nomeWrapStyle = nomeFit.twoLines ? 'white-space: pre-line;' : '';
-    const refSize = fitFontSize(refText, shifted.ref.w, shifted.ref.h, 900, "'Courier New', monospace");
-    const rsSize = fitFontSize('R$', shifted.rs.w, shifted.rs.h, 800, 'Arial, Helvetica, sans-serif');
-    const priceFit = fitPriceWithUnit(priceText, product.price_unit, shifted.preco.w, shifted.preco.h, 'Arial, Helvetica, sans-serif');
-    const precoSize = priceFit.precoSize;
-    const precoHtml = priceFit.unitText
-      ? `<span class="preco-wrap"><span>${escapeHtml(priceText)}</span><span class="preco-un" style="font-size:${priceFit.unitSize.toFixed(2)}mm; margin-left:${priceFit.unitGap.toFixed(2)}mm;">${escapeHtml(priceFit.unitText)}</span></span>`
-      : escapeHtml(priceText);
-    const bcNumSize = code ? fitFontSize(code, shifted.barcode.w, shifted.barcode.h * (layout.bcNumRatio ?? 0.3), 700, "'Courier New', monospace") : 0;
-    const dataSize = fitFontSize(dataText, shifted.data.w, shifted.data.h, 400, 'Arial, Helvetica, sans-serif');
-
-    return `
-      <div class="cell-el nome" style="${nomeBoxStyle} font-size:${nomeFit.fontSizeMm.toFixed(2)}mm; ${nomeWrapStyle}">${escapeHtml(nomeDisplayText)}</div>
-      <div class="cell-el ref" style="${boxStyle(shifted.ref)} font-size:${refSize.toFixed(2)}mm;">${escapeHtml(refText)}</div>
-      <div class="cell-el barcode" style="${boxStyle(shifted.barcode)}">
-        ${bcDataUrl ? `<img class="bc-img" src="${bcDataUrl}" />` : ''}
-        ${code ? `<div class="bc-num" style="font-size:${bcNumSize.toFixed(2)}mm;">${escapeHtml(code)}</div>` : ''}
-      </div>
-      <div class="cell-el rs" style="${boxStyle(shifted.rs)} font-size:${rsSize.toFixed(2)}mm;">R$</div>
-      <div class="cell-el preco" style="${boxStyle(shifted.preco)} font-size:${precoSize.toFixed(2)}mm;">${precoHtml}</div>
-      <div class="cell-el data" style="${boxStyle(shifted.data)} font-size:${dataSize.toFixed(2)}mm;">${escapeHtml(dataText)}</div>
-    `;
-  };
+  const buildCellHtml = buildGondolaCellHtml;
 
   const printElgin = async () => {
     if ((template !== 'gondola' && template !== 'gondola70x30') || totalLabels === 0) return;
@@ -1431,32 +1498,7 @@ export function LabelPrintModal({ isOpen, onClose, products, initialQueue, initi
     }
 
     const labelsHtml = pages.join('');
-    win.document.write(`
-      <html><head><title>Etiquetas${is70 ? ' Gôndola 70x30' : ''} Elgin L42 Pro</title>
-      <style>
-        @font-face { font-family: 'Arimo'; font-weight: 400 700; src: url('${window.location.origin}${ARIMO_FONT_URL}') format('truetype'); }
-        @page { size: ${pageW}mm ${pageH}mm; margin: 0; }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: Arial, Helvetica, sans-serif; }
-        .elgin-label {
-          position: relative; width: ${pageW}mm; height: ${pageH}mm;
-          page-break-after: always; overflow: hidden;
-        }
-        .elgin-label:last-child { page-break-after: auto; }
-        .cell-el { position: absolute; color: #141400; font-weight: 700; line-height: 1.05; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-        .cell-el.nome { font-family: ${NOME_FONT_FAMILY}; font-weight: ${NOME_FONT_WEIGHT}; text-align: left; }
-        .cell-el.data { font-weight: 400; color: #3c3c3c; display: flex; align-items: center; justify-content: center; }
-        .cell-el.ref { font-family: 'Courier New', monospace; font-weight: 900; color: #3c3c3c; }
-        .cell-el.rs { display: flex; align-items: flex-start; justify-content: flex-end; }
-        .cell-el.preco { font-weight: 800; line-height: 0.85; overflow: visible; display: flex; align-items: center; justify-content: flex-end; }
-        .preco-wrap { display: inline-flex; align-items: baseline; }
-        .preco-un { line-height: 1; }
-        .cell-el.barcode { display: flex; flex-direction: column; white-space: normal; }
-        .bc-img { flex: 1 1 auto; width: 100%; min-height: 0; object-fit: fill; }
-        .bc-num { font-family: 'Courier New', monospace; font-weight: 700; color: #3c3c3c; text-align: center; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      </style></head>
-      <body>${labelsHtml}</body></html>
-    `);
+    win.document.write(elginPrintDocHtml(`Etiquetas${is70 ? ' Gôndola 70x30' : ''} Elgin L42 Pro`, pageW, pageH, labelsHtml));
     win.document.close();
     win.focus();
     const doPrint = () => { win.print(); };
