@@ -11,12 +11,15 @@ import { AddEditShelfModal, type Shelf } from './AddEditShelfModal';
 import { AddEditBoxModal, type StorageBox } from './AddEditBoxModal';
 import { BoxDetailModal } from './BoxDetailModal';
 import { BoxLabelModal } from './BoxLabelModal';
+import type { BoxPrintRequestConfig } from './boxLabel';
 import { PlantaManager } from './PlantaManager';
 
 type EstoqueView = 'planta' | 'mapa' | 'buscar';
 
 interface EstoqueManagerProps {
   products: any[];
+  /** Pedido de impressão da etiqueta da caixa (vai para Requisições). */
+  boxPrintRequest?: BoxPrintRequestConfig;
 }
 
 // Classes do padrão quadrado (mesmas das barras de ferramentas de Notas / Distribuição).
@@ -28,7 +31,7 @@ const smallBtnCls = 'w-6 h-6 flex items-center justify-center border border-[#E0
 const smallDelCls = 'w-6 h-6 flex items-center justify-center border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-on-surface/50 hover:text-[#D81E1E] hover:border-[#D81E1E]/35 hover:bg-[#D81E1E]/[0.06] active:scale-[0.94] transition-all';
 const headBtnCls = 'w-[22px] h-[22px] flex items-center justify-center border border-black/[0.18] bg-white/55 text-[#1A1A0E]/60 hover:bg-white hover:text-[#1A1A0E] transition-colors';
 
-export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) {
+export function EstoqueManager({ products: baseProducts, boxPrintRequest }: EstoqueManagerProps) {
   // Produtos cadastrados pelo Estoque (entrada em caixa) entram aqui na hora; a lista
   // geral do app só os traz no próximo carregamento.
   const [createdProducts, setCreatedProducts] = useState<any[]>([]);
@@ -566,13 +569,13 @@ export function EstoqueManager({ products: baseProducts }: EstoqueManagerProps) 
         onContentsChanged={fetchAll}
         onProductCreated={(p) => setCreatedProducts(prev => [p, ...prev])}
         onEdit={(box) => { setDetailBox(null); openEditBox(box); }}
+        boxPrintRequest={boxPrintRequest}
       />
       <BoxLabelModal
         isOpen={!!labelBox}
         onClose={() => setLabelBox(null)}
-        boxCode={labelBox?.code ?? ''}
-        scanCode={labelBox?.scanCode}
-        shelfName={labelBox?.shelfName}
+        box={labelBox}
+        printRequest={boxPrintRequest}
       />
     </div>
   );

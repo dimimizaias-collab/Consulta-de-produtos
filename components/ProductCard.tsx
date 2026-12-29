@@ -4,7 +4,8 @@ import { useState, useMemo, memo } from 'react';
 import Image from 'next/image';
 import { motion } from 'motion/react';
 import { cn, getDirectImageUrl } from '@/lib/utils';
-import { Edit2, Printer, Tag, Package, MapPin, Hash, Barcode, ImageOff, LayoutGrid } from 'lucide-react';
+import { Edit2, Printer, Tag, Package, MapPin, Hash, Barcode, ImageOff, LayoutGrid, Check, Loader2 } from 'lucide-react';
+import { printGondolaDirect } from '@/components/inventory/LabelPrintModal';
 
 interface ProductCardProps {
   id?: string;
@@ -62,6 +63,21 @@ export const ProductCard = memo(function ProductCard({
 
   const categoryChain = [category, subcategory].filter(Boolean).join(' › ');
   const subtitleParts = [ean, brand, categoryChain].filter(Boolean);
+
+  // Etiqueta de Gôndola 70×30 em 1 clique — sem modal; no Chrome com
+  // --kiosk-printing sai direto na impressora padrão.
+  const [gondolaState, setGondolaState] = useState<'idle' | 'printing' | 'done'>('idle');
+  const handlePrintGondola = async () => {
+    if (gondolaState === 'printing') return;
+    setGondolaState('printing');
+    try {
+      await printGondolaDirect(product);
+      setGondolaState('done');
+      setTimeout(() => setGondolaState('idle'), 1500);
+    } catch {
+      setGondolaState('idle');
+    }
+  };
 
   return (
     <>
@@ -221,7 +237,7 @@ export const ProductCard = memo(function ProductCard({
           </div>
 
           {/* Side panel — título+ícone e valor em molduras (mesmo padrão dos indicadores da Entrada) */}
-          <div className="flex-shrink-0 w-[280px] grid grid-cols-2 gap-1.5">
+          <div className="flex-shrink-0 w-[384px] grid grid-cols-[1fr_1fr_98px] gap-1.5">
             <div className="flex flex-col gap-1">
               <div className="h-[22px] flex items-center gap-[5px] pl-[3px] pr-[7px] border border-[#E0D8BF] dark:border-white/[0.10] bg-[#FAF7EE] dark:bg-[#1A1A15]">
                 <span className="w-4 h-4 bg-primary/10 flex items-center justify-center flex-shrink-0">
@@ -243,6 +259,26 @@ export const ProductCard = memo(function ProductCard({
               <div className="h-[34px] flex items-center px-[9px] border border-[#E0D8BF] dark:border-white/[0.10] bg-white dark:bg-[#1E1E18] text-[15px] font-black text-on-surface truncate">
                 {location || '—'}
               </div>
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="h-[22px] flex items-center gap-[5px] pl-[3px] pr-[7px] border border-[#E0D8BF] dark:border-white/[0.10] bg-[#FAF7EE] dark:bg-[#1A1A15]">
+                <span className="w-4 h-4 bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <Tag size={10} className="text-primary" strokeWidth={2.6} />
+                </span>
+                <span className="text-[8.5px] font-black text-on-surface/45 uppercase tracking-[0.1em]">Gôndola</span>
+              </div>
+              <button
+                type="button"
+                onClick={handlePrintGondola}
+                disabled={gondolaState === 'printing'}
+                title="Imprimir Etiqueta de Gôndola 70×30"
+                className="h-[34px] flex items-center justify-center gap-1.5 border border-primary bg-primary text-white text-[11px] font-black uppercase tracking-[0.06em] hover:brightness-110 active:scale-[0.97] transition-[filter,transform] duration-[120ms] disabled:opacity-70 disabled:cursor-wait"
+              >
+                {gondolaState === 'printing' ? <Loader2 size={13} className="animate-spin" strokeWidth={2.6} />
+                  : gondolaState === 'done' ? <Check size={13} strokeWidth={3} />
+                  : <Printer size={13} strokeWidth={2.4} />}
+                {gondolaState === 'done' ? 'Enviada' : 'Imprimir'}
+              </button>
             </div>
           </div>
 
