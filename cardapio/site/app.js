@@ -121,7 +121,7 @@ function abrirProduto(p) {
   const ficha = [{ nome: 'Marca', valor: p.marca }, { nome: 'Composição', valor: p.composicao }, ...p.especificacoes].filter(e => e.valor);
   const d = $('produto');
   d.replaceChildren(
-    el('div', { className: 'cabeca' }, el('h2', { id: 'produto-nome', textContent: p.nome }), botaoFechar(d)),
+    el('div', { className: 'cabeca' }, el('h2', { id: 'produto-nome', textContent: p.nome, tabIndex: -1, autofocus: true }), botaoFechar(d)),
     el('div', { className: 'corpo' },
       foto(p),
       p.caracteristicas.length ? el('ul', {}, ...p.caracteristicas.map(c => el('li', { textContent: c }))) : null,
