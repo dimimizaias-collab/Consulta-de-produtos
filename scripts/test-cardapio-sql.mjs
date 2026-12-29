@@ -148,5 +148,40 @@ await teste('diagnósticos rodam em transação somente leitura', async () => {
     }
   }
 });
+await teste('possíveis duplicados: EAN primeiro, depois nome, sem gravar nada', async () => {
+  await db.exec(`ALTER TABLE products ADD location text;
+    CREATE TABLE product_ean_codes (product_id uuid REFERENCES products(id), ean text);`);
+  const sql = ler('diagnosticos/5_possiveis_duplicados.sql').replace('6c3c13bf-c99c-47fe-8da0-e94c855dc0c7', OUTRA);
+  const comEan = async (p, ean) => { await db.query('UPDATE products SET ean = $2 WHERE id = $1', [p.id, ean]); return p; };
+  const a = await comEan(await produto({ name: 'Copo A', price: 0 }, { 21: 4 }), '0789100');
+  await db.query(`UPDATE products SET location = 'Não atribuído', brand = 'Geral', category = 'Geral' WHERE id = $1`, [a.id]);
+  const aDup = await comEan(await produto({ name: 'Outro nome' }, {}, 7.5), '789100');
+  await produto({ name: 'COPO  a' }, {});
+  const extra = await comEan(await produto({ name: 'Jarra' }, { 21: 1 }), '555');
+  const extraDup = await produto({ name: 'Jarra grande' }, {});
+  await db.query('INSERT INTO product_ean_codes VALUES ($1, $2)', [extraDup.id, '555']);
+  const b = await comEan(await produto({ name: ' Pão de  Açúcar' }, { 21: 2 }), '111');
+  const b1 = await comEan(await produto({ name: 'PAO DE ACUCAR' }, { 11: 9 }), '222');
+  const b2 = await comEan(await produto({ name: 'pãodeaçucar' }, { 21: 6 }), 'SEM GTIN');
+  const c = await produto({ name: 'Sozinho' }, { 21: 3 });
+  const fora = await produto({ name: 'Só na outra loja' }, { 11: 3 });
+
+  await db.exec('BEGIN READ ONLY');
+  const { rows } = await db.query(sql);
+  await db.exec('ROLLBACK');
+  const de = p => rows.filter(r => r.id === p.id);
+  assert.deepEqual(de(a).map(r => [r.dup_id, r.achado_por, Number(r.candidatos), r.criado_pela_caixa, Number(r.dup_preco_loja), Number(r.quantidade_total)]),
+    [[aDup.id, 'EAN igual', 1, 'provável', 7.5, 4]]);
+  assert.deepEqual(de(extra).map(r => [r.dup_id, r.achado_por]), [[extraDup.id, 'EAN igual']]);
+  const rb = Object.fromEntries(de(b).map(r => [r.dup_id, r]));
+  assert.deepEqual(Object.keys(rb).sort(), [b1.id, b2.id].sort());
+  assert.match(rb[b1.id].achado_por, /EAN diferente/);
+  assert.equal(rb[b2.id].achado_por, 'nome igual');
+  assert.equal(rb[b1.id].alerta, 'MAIS DE UM');
+  assert.equal(rb[b1.id].dup_quantidade_em_caixas, null);
+  assert.equal(Number(rb[b2.id].dup_quantidade_em_caixas), 6);
+  assert.deepEqual(de(c).map(r => [r.dup_id, r.achado_por, Number(r.candidatos)]), [[null, 'nenhum candidato', 0]]);
+  assert.equal(de(fora).length, 0);
+});
 console.log(`\n${n} testes ok`);
 await db.close();
