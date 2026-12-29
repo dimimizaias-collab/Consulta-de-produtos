@@ -1,0 +1,152 @@
+// Testes do SQL do cardápio, num Postgres local em memória (PGlite).
+// Não acessa o Supabase. Rodar: node scripts/test-cardapio-sql.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+
+const ler = p => readFileSync(new URL(`../supabase/${p}`, import.meta.url), 'utf8');
+const db = new PGlite();
+const id = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+
+// Base parecida com a do Supabase: papéis, EXECUTE dado direto ao anon e schema storage.
+await db.exec(`
+  CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+  CREATE SCHEMA auth;
+  CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT current_user::text $$;
+  GRANT USAGE ON SCHEMA auth TO anon, authenticated;
+  CREATE SCHEMA storage;
+  GRANT USAGE ON SCHEMA storage TO anon, authenticated;
+  CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  CREATE TABLE storage.objects (id serial, bucket_id text, name text);
+  ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+  GRANT ALL ON storage.objects TO anon, authenticated;
+  GRANT USAGE ON SEQUENCE storage.objects_id_seq TO anon, authenticated;
+  CREATE TABLE companies (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), nome_fantasia text, address text, created_at timestamptz);
+  CREATE TABLE products (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), sku text, ean text, name text NOT NULL,
+    image text, category text, composicao text, price numeric DEFAULT 0, brand text);
+  CREATE TABLE product_company_stock (product_id uuid REFERENCES products(id), company_id uuid REFERENCES companies(id),
+    price numeric(12,2) DEFAULT 0, cost_price numeric(12,2) DEFAULT 0, UNIQUE (product_id, company_id));
+`);
+await db.exec(ler('migrations/20260617_estoque.sql'));
+await db.exec(ler('migrations/20260703_estoque_planta.sql'));
+await db.exec(ler('migrations/20261128_estoque_por_loja.sql'));
+await db.exec(ler('migrations/20261128_estoque_scan_code.sql'));
+await db.exec(ler('migrations/20261202_estoque_movimentacoes.sql'));
+await db.exec(ler('migrations/20261229_cardapio_publico.sql'));
+
+const LOJA = id(1), OUTRA = id(2);
+await db.query(`INSERT INTO companies VALUES ($1,'Padrão','',  '2025-01-01'), ($2,'Outra','', '2026-01-01')`, [LOJA, OUTRA]);
+await db.exec(`INSERT INTO storage_boxes (id, code, company_id) VALUES
+  ('${id(11)}','01','${LOJA}'), ('${id(12)}','02','${LOJA}'), ('${id(21)}','01','${OUTRA}'), ('${id(31)}','99',NULL)`);
+
+let seq = 100;
+async function produto(campos, caixas, precoOutra) {
+  const p = { id: `${(++seq).toString(16).padStart(8, '0')}-0000-0000-0000-000000000000`, sku: `S${seq}`, name: `Prod ${seq}`, image: null, category: 'Cozinha', composicao: null, price: 5, brand: 'FORNECEDOR-X', ...campos };
+  await db.query(`INSERT INTO products (id,sku,name,image,category,composicao,price,brand) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [p.id, p.sku, p.name, p.image, p.category, p.composicao, p.price, p.brand]);
+  for (const [caixa, qtd] of Object.entries(caixas))
+    await db.query(`INSERT INTO box_contents (box_id,product_id,quantity) VALUES ($1,$2,$3)`, [id(caixa), p.id, qtd]);
+  if (precoOutra !== undefined)
+    await db.query(`INSERT INTO product_company_stock VALUES ($1,$2,$3,1.23)`, [p.id, OUTRA, precoOutra]);
+  return p;
+}
+const cardapio = async (loja = LOJA, ...cfg) =>
+  (await db.query(`SELECT cardapio_publico(${['$1', '$2', '$3'].slice(0, 1 + cfg.length).join(',')}) AS r`, [loja, ...cfg])).rows[0].r;
+const achar = (lista, p) => lista.find(i => i.nome === p.name);
+const falha = async sql => { try { await db.exec(sql); return null; } catch (e) { return e.message; } };
+const como = async (papel, sql) => {
+  await db.exec(`SET ROLE ${papel}`);
+  try { return await falha(sql); } finally { await db.exec('RESET ROLE'); }
+};
+let n = 0;
+const teste = async (nome, fn) => { await fn(); n++; console.log(`ok - ${nome}`); };
+
+await teste('produto em várias caixas: soma tudo e aparece uma vez', async () => {
+  const p = await produto({}, { 11: 3, 12: 4 });
+  const lista = await cardapio();
+  assert.equal(lista.filter(i => i.nome === p.name).length, 1);
+  assert.equal(achar(lista, p).disponivel, 5);
+});
+await teste('caixa de outra loja ou sem loja não conta', async () => {
+  const so = await produto({}, { 21: 50, 31: 50 }, 7);
+  const misto = await produto({}, { 11: 5, 21: 50, 31: 50 }, 7);
+  const lista = await cardapio();
+  assert.equal(achar(lista, so), undefined);
+  assert.equal(achar(lista, misto).disponivel, 3);
+});
+await teste('produto sem preço fica fora; preço vem da loja certa', async () => {
+  const zero = await produto({ price: 0 }, { 11: 9 });
+  const nulo = await produto({ price: null }, { 11: 9 });
+  const dois = await produto({ price: 5 }, { 11: 9, 21: 9 }, 8.5);
+  const semNaOutra = await produto({ price: 5 }, { 21: 9 });
+  const [a, b] = [await cardapio(), await cardapio(OUTRA)];
+  assert.equal(achar(a, zero), undefined);
+  assert.equal(achar(a, nulo), undefined);
+  assert.equal(achar(a, dois).preco, 5);
+  assert.equal(achar(b, dois).preco, 8.5);
+  assert.equal(achar(b, semNaOutra), undefined);
+});
+await teste('SKU repetido ou vazio vira código próprio e único', async () => {
+  const a = await produto({ sku: 'DUP' }, { 11: 9 });
+  const b = await produto({ sku: ' DUP ' }, { 11: 9 });
+  const v = await produto({ sku: '' }, { 11: 9 });
+  const nulo = await produto({ sku: null }, { 11: 9 });
+  const ok = await produto({ sku: 'UNICO' }, { 11: 9 });
+  const lista = await cardapio();
+  for (const p of [a, b, v, nulo]) assert.equal(achar(lista, p).codigo, `P-${p.id.slice(0, 8)}`);
+  assert.equal(achar(lista, ok).codigo, 'UNICO');
+  assert.equal(new Set(lista.map(i => i.codigo)).size, lista.length);
+});
+await teste('margem de segurança e teto', async () => {
+  const p = {};
+  for (const q of [1, 2, 3, 12, 13, 500]) p[q] = await produto({}, { 11: q });
+  const lista = await cardapio();
+  const disp = q => achar(lista, p[q])?.disponivel;
+  assert.deepEqual([1, 2, 3, 12, 13, 500].map(disp), [undefined, undefined, 1, 10, 10, 10]);
+  const outra = await cardapio(LOJA, 0, 4);
+  assert.deepEqual([1, 3, 500].map(q => achar(outra, p[q])?.disponivel), [1, 3, 4]);
+});
+await teste('só os 7 campos, foto só https e categoria padrão', async () => {
+  const https = await produto({ image: ' https://x.test/a.png ', composicao: 'Vidro' }, { 11: 9 });
+  const http = await produto({ image: 'http://x.test/a.png', category: null }, { 11: 9 });
+  const local = await produto({ image: '/icons/a.png' }, { 11: 9 });
+  const lista = await cardapio();
+  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['categoria', 'codigo', 'detalhe', 'disponivel', 'foto', 'nome', 'preco']);
+  assert.equal(achar(lista, https).foto, 'https://x.test/a.png');
+  assert.equal(achar(lista, https).detalhe, 'Vidro');
+  assert.equal(achar(lista, http).foto, null);
+  assert.equal(achar(lista, http).categoria, 'Geral');
+  assert.equal(achar(lista, local).foto, null);
+  assert.ok(!JSON.stringify(lista).includes('FORNECEDOR-X'));
+});
+await teste('mais de 1000 produtos e loja inexistente', async () => {
+  await db.exec(`BEGIN;
+    INSERT INTO products (sku, name, price) SELECT 'M' || g, 'Massa ' || g, 1 FROM generate_series(1, 1500) g;
+    INSERT INTO box_contents (box_id, product_id, quantity) SELECT '${id(11)}', id, 9 FROM products WHERE name LIKE 'Massa %';`);
+  assert.ok((await cardapio()).length > 1500);
+  await db.exec('ROLLBACK');
+  assert.deepEqual(await cardapio(id(999)), []);
+});
+await teste('cardapio_publico só para service_role', async () => {
+  const sql = `SELECT cardapio_publico('${LOJA}')`;
+  assert.match(await como('anon', sql), /permission denied/);
+  assert.match(await como('authenticated', sql), /permission denied/);
+  assert.equal(await como('service_role', sql), null);
+});
+await teste('diagnósticos rodam em transação somente leitura', async () => {
+  for (const f of ['2_lojas', '3_cadastro_resumo', '4_cadastro_lista']) {
+    await db.exec('BEGIN READ ONLY');
+    const { rows } = await db.query(ler(`diagnosticos/${f}.sql`));
+    await db.exec('ROLLBACK');
+    assert.ok(rows.length > 0, f);
+    if (f === '2_lojas') assert.equal(rows.length, 3);
+    if (f === '3_cadastro_resumo') {
+      const l = rows.find(r => r.loja === 'Padrão');
+      assert.deepEqual([l.sem_preco, l.sem_sku, l.sku_repetido, l.foto_sem_https].map(Number), [2, 2, 2, 2]);
+    }
+  }
+});
+console.log(`\n${n} testes ok`);
+await db.close();
