@@ -11,6 +11,9 @@ assert.deepEqual([P.lerProdutos({ produtos: [bruto('G', 1, 5, { marca: ' Rainha 
 assert.equal(lista[0].marca, '');
 assert.deepEqual(lista[2].especificacoes, [{ nome: 'Cor', valor: 'Azul' }]);
 assert.throws(() => P.lerProdutos({ erro: 'x' }));
+assert.equal(lista[0].subcategoria, '');
+const subs = P.lerProdutos({ produtos: [bruto('H', 1), bruto('I', 1, 5, { subcategoria: 'Vidro' }), bruto('J', 1, 5, { subcategoria: ' Água ' }), bruto('K', 1, 5, { subcategoria: 'Vidro' })] });
+assert.deepEqual(P.agrupar(subs, 'subcategoria', '').map(([s, l]) => [s, l.map(p => p.codigo)]), [['Água', ['J']], ['Vidro', ['I', 'K']], ['', ['H']]]);
 
 assert.deepEqual(P.conferirCarrinho({ A: 9, B: 2, Z: 1, C: 0, 'x': 'abc' }, lista), { carrinho: { A: 5, B: 2 }, removidos: 1, reduzidos: 1 });
 assert.deepEqual(P.conferirCarrinho(null, lista).carrinho, {});

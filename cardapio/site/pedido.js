@@ -16,6 +16,7 @@ export function lerProdutos(resposta) {
     marca: linha(p.marca),
     composicao: linha(p.detalhe),
     categoria: linha(p.categoria) || 'Geral',
+    subcategoria: linha(p.subcategoria),
     preco: centavos(p.preco),
     foto: /^https:\/\//i.test(p.foto ?? '') ? p.foto : null,
     disponivel: Math.floor(p.disponivel),
@@ -23,6 +24,13 @@ export function lerProdutos(resposta) {
     especificacoes: Array.isArray(p.especificacoes)
       ? p.especificacoes.map(e => ({ nome: linha(e?.nome), valor: linha(e?.valor) })).filter(e => e.nome && e.valor) : [],
   }));
+}
+
+/** Separa por um campo, em ordem alfabética, com o valor "sem grupo" sempre no fim: [[valor, produtos]]. */
+export function agrupar(produtos, campo, semGrupo) {
+  const grupos = new Map();
+  for (const p of produtos) grupos.set(p[campo], [...(grupos.get(p[campo]) ?? []), p]);
+  return [...grupos].sort(([a], [b]) => (a === semGrupo) - (b === semGrupo) || a.localeCompare(b, 'pt-BR'));
 }
 
 /** Ajusta o carrinho ({ codigo: quantidade }) à lista atual e conta o que mudou. */

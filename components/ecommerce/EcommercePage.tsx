@@ -21,6 +21,8 @@ export interface ItemCatalogo {
   nome: string | null;
   marca: string | null;
   categoria: string | null;
+  /** Ausente até rodar 20261231_cardapio_subcategoria.sql. */
+  subcategoria?: string | null;
   publicar: boolean;
   caracteristicas: string[];
   especificacoes: Especificacao[];
@@ -78,7 +80,7 @@ const Linha = memo(function Linha({ item, onPublicar, onEditar }: {
       <div className="flex-1 min-w-0">
         <p className="line-clamp-2 sm:line-clamp-1 break-words text-[13px] leading-tight font-bold text-on-surface">{nome}</p>
         <p className="truncate text-[11px] font-semibold text-on-surface/50">
-          {item.categoria ?? 'Sem categoria'}{item.marca && ` · ${item.marca}`}{detalhes > 0 && ` · ${detalhes} detalhe${detalhes > 1 ? 's' : ''}`}{item.sku && ` · SKU ${item.sku}`}
+          {item.categoria ?? 'Sem categoria'}{item.subcategoria && ` › ${item.subcategoria}`}{item.marca && ` · ${item.marca}`}{detalhes > 0 && ` · ${detalhes} detalhe${detalhes > 1 ? 's' : ''}`}{item.sku && ` · SKU ${item.sku}`}
         </p>
         {erro && <p className="text-[11px] font-bold text-[#D81E1E]">{erro}</p>}
       </div>
@@ -177,7 +179,7 @@ function Catalogo({ companyId, companyName, onEditar, versao }: {
     return itens.filter(i =>
       (filtro === 'todos' || (filtro === 'pendentes' ? !!pendencia(i) : i.publicar === (filtro === 'ativos')))
       && (!categoria || i.categoria === categoria)
-      && (!q || [i.nome, i.nome_cadastro, i.marca, i.sku, i.ean].some(v => v?.toLowerCase().includes(q))));
+      && (!q || [i.nome, i.nome_cadastro, i.marca, i.categoria, i.subcategoria, i.sku, i.ean].some(v => v?.toLowerCase().includes(q))));
   }, [itens, busca, filtro, categoria]);
 
   if (erro) {
@@ -193,7 +195,7 @@ function Catalogo({ companyId, companyName, onEditar, versao }: {
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-64">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 pointer-events-none" />
-          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, marca, SKU ou EAN…" className={cn(inputCls, 'pl-8')} />
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, marca, categoria, SKU…" className={cn(inputCls, 'pl-8')} />
         </div>
         <select value={categoria} onChange={e => setCategoria(e.target.value)} aria-label="Filtrar por categoria" className={cn(inputCls, 'w-auto')}>
           <option value="">Todas as categorias</option>

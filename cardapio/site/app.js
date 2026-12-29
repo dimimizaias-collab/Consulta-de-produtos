@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { conferirCarrinho, itensDoCarrinho, lerProdutos, linkWhatsapp, mensagem, reais, semAcento, somar, validar } from './pedido.js';
+import { agrupar, conferirCarrinho, itensDoCarrinho, lerProdutos, linkWhatsapp, mensagem, reais, semAcento, somar, validar } from './pedido.js';
 
 const $ = id => document.getElementById(id);
 /** Cria um elemento; textos vão sempre como texto, nunca como HTML. */
@@ -15,6 +15,7 @@ let produtos = [];
 let carrinho = {};
 try { carrinho = JSON.parse(localStorage.getItem(CHAVE)) ?? {}; } catch {}
 let categoria = '';
+let subcategoria = null; // null = todas; '' = os sem subcategoria
 let atualizadoEm = 0;
 let tentouEnviar = false;
 const form = $('dados');
@@ -87,28 +88,48 @@ function cartao(p) {
     seletor(p));
 }
 
-function desenharLista() {
-  const nomes = [...new Set(produtos.map(p => p.categoria))].sort((a, b) => (a === 'Geral') - (b === 'Geral') || a.localeCompare(b, 'pt-BR'));
-  if (!nomes.includes(categoria)) categoria = '';
-  $('filtros').hidden = produtos.length === 0;
-  $('categorias').hidden = nomes.length < 2;
-  $('categorias').replaceChildren(...['', ...nomes].map(c => {
-    const b = el('button', { type: 'button', textContent: c ? tituloCategoria(c) : 'Todos', onclick: () => { categoria = c; desenharLista(); scrollTo({ top: Math.min(scrollY, $('filtros').offsetTop) }); } });
-    b.setAttribute('aria-pressed', String(c === categoria));
+/** Botões de uma linha de filtro; opcoes = [[valor, texto]]. */
+function desenharFiltro(nav, opcoes, atual, escolher) {
+  nav.replaceChildren(...opcoes.map(([valor, texto]) => {
+    const b = el('button', { type: 'button', textContent: texto, onclick: () => {
+      escolher(valor);
+      desenharLista();
+      scrollTo({ top: Math.min(scrollY, document.querySelector('.topo').offsetHeight) });
+      const novo = nav.querySelector('[aria-pressed=true]');
+      novo?.focus({ preventScroll: true });
+      novo?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } });
+    b.setAttribute('aria-pressed', String(valor === atual));
     return b;
   }));
+}
+const grade = lista => el('ul', { className: 'grade' }, ...lista.map(cartao));
+
+function desenharLista() {
+  const nomes = agrupar(produtos, 'categoria', 'Geral').map(([c]) => c);
+  if (!nomes.includes(categoria)) categoria = '';
+  const subs = categoria ? agrupar(produtos.filter(p => p.categoria === categoria), 'subcategoria', '').map(([s]) => s) : [];
+  if (!subs.includes(subcategoria)) subcategoria = null;
+  $('filtros').hidden = produtos.length === 0;
+  $('categorias').hidden = nomes.length < 2;
+  $('subcategorias').hidden = subs.length < 2;
+  desenharFiltro($('categorias'), [['', 'Todos'], ...nomes.map(c => [c, tituloCategoria(c)])], categoria, c => { categoria = c; subcategoria = null; });
+  desenharFiltro($('subcategorias'), [[null, 'Todas'], ...subs.map(s => [s, s || 'Outros'])], subcategoria, s => { subcategoria = s; });
 
   const q = semAcento($('busca').value).trim().split(/\s+/);
-  const visiveis = produtos.filter(p => (!categoria || p.categoria === categoria)
-    && q.every(t => semAcento(`${p.nome} ${p.categoria} ${p.codigo} ${p.marca} ${p.composicao}`).includes(t)));
+  const visiveis = produtos.filter(p => (!categoria || p.categoria === categoria) && (subcategoria === null || p.subcategoria === subcategoria)
+    && q.every(t => semAcento(`${p.nome} ${p.categoria} ${p.subcategoria} ${p.codigo} ${p.marca} ${p.composicao}`).includes(t)));
   if (!visiveis.length) {
     $('lista').replaceChildren(el('p', { className: 'estado', textContent: produtos.length ? 'Nenhum produto encontrado. Tente outra palavra ou categoria.' : 'Ainda não há produtos no cardápio. Volte em breve.' }));
     return;
   }
-  $('lista').replaceChildren(...nomes.map(c => {
-    const dela = visiveis.filter(p => p.categoria === c);
-    return dela.length ? el('section', {}, el('h2', { textContent: tituloCategoria(c) }), el('ul', { className: 'grade' }, ...dela.map(cartao))) : null;
-  }).filter(Boolean));
+  $('lista').replaceChildren(...agrupar(visiveis, 'categoria', 'Geral').map(([c, dela]) => {
+    const grupos = agrupar(dela, 'subcategoria', '');
+    // Categoria sem nenhuma subcategoria: só o título dela.
+    const comTitulo = grupos.some(([s]) => s);
+    return el('section', {}, el('h2', { textContent: tituloCategoria(c) }),
+      ...grupos.flatMap(([s, lista]) => [comTitulo ? el('h3', { textContent: s || 'Outros' }) : null, grade(lista)]));
+  }));
 }
 
 // ── Detalhes do produto ──

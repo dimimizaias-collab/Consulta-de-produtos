@@ -27,7 +27,7 @@ await db.exec(`
   GRANT USAGE ON SEQUENCE storage.objects_id_seq TO anon, authenticated;
   CREATE TABLE companies (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), nome_fantasia text, address text, created_at timestamptz);
   CREATE TABLE products (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), sku text, ean text, name text NOT NULL,
-    image text, category text, composicao text, price numeric DEFAULT 0, brand text);
+    image text, category text, composicao text, price numeric DEFAULT 0, brand text, subcategory text);
   CREATE TABLE product_company_stock (product_id uuid REFERENCES products(id), company_id uuid REFERENCES companies(id),
     price numeric(12,2) NOT NULL DEFAULT 0, cost_price numeric(12,2) NOT NULL DEFAULT 0, count int NOT NULL DEFAULT 0,
     price_received_date date, cost_received_date date, updated_at timestamptz DEFAULT now(), UNIQUE (product_id, company_id));
@@ -56,6 +56,8 @@ await db.exec(ler('migrations/20261230_cardapio_cadastro.sql'));
 assert.deepEqual([primeira, await migrado()], Array(2).fill([['Azul\nLisa', null], [null, 'Nome bonito', 'IGUAL']]));
 await db.exec(`DELETE FROM companies WHERE id IN ('${id(8)}','${id(9)}'); DELETE FROM products`);
 console.log('ok - migração: copia características, nome acompanha o cadastro, rodar de novo não muda nada');
+
+for (let i = 0; i < 2; i++) await db.exec(ler('migrations/20261231_cardapio_subcategoria.sql'));
 
 const LOJA = id(1), OUTRA = id(2);
 await db.query(`INSERT INTO companies VALUES ($1,'Padrão','',  '2025-01-01'), ($2,'Outra','', '2026-01-01')`, [LOJA, OUTRA]);
@@ -136,7 +138,7 @@ await teste('só os campos previstos, foto só https e categoria padrão', async
   const http = await produto({ image: 'http://x.test/a.png', category: null }, { 11: 9 });
   const local = await produto({ image: '/icons/a.png' }, { 11: 9 });
   const lista = await cardapio();
-  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['caracteristicas', 'categoria', 'codigo', 'detalhe', 'disponivel', 'especificacoes', 'foto', 'marca', 'nome', 'preco']);
+  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['caracteristicas', 'categoria', 'codigo', 'detalhe', 'disponivel', 'especificacoes', 'foto', 'marca', 'nome', 'preco', 'subcategoria']);
   assert.equal(achar(lista, https).foto, 'https://x.test/a.png');
   assert.equal(achar(lista, https).detalhe, 'Vidro');
   assert.equal(achar(lista, http).foto, null);
@@ -257,6 +259,18 @@ await teste('categoria e marca do cadastro; a da planilha só cobre produto sem 
   const tela = (await db.query('SELECT cardapio_lista($1) l', [LOJA])).rows[0].l;
   assert.deepEqual([com, geral, sem].map(p => { const i = tela.find(x => x.id === p.id); return [i.categoria, i.marca]; }),
     [['Copos', 'MARCA-X'], ['Planilha', null], [null, null]]);
+});
+await teste('subcategoria do cadastro; vazia, "Geral" ou igual à categoria não conta', async () => {
+  const casos = [['Copos', ' Vidro ', 'Vidro'], ['Copos', 'Geral', null], ['Copos', ' ', null], ['Copos', null, null], ['Copos', 'COPOS', null], [null, 'Vidro', 'Vidro']];
+  const ps = [];
+  for (const [category, sub] of casos) {
+    const p = await produto({ category }, { 11: 9 });
+    await db.query('UPDATE products SET subcategory = $2 WHERE id = $1', [p.id, sub]);
+    ps.push(p);
+  }
+  const lista = await cardapio(), tela = (await db.query('SELECT cardapio_lista($1) l', [LOJA])).rows[0].l;
+  assert.deepEqual(ps.map(p => achar(lista, p).subcategoria), casos.map(c => c[2]));
+  assert.deepEqual(ps.map(p => tela.find(i => i.id === p.id).subcategoria), casos.map(c => c[2]));
 });
 await teste('características do cadastro; especificações só da loja, sem vazios nem chaves extras', async () => {
   const p = await produto({}, { 11: 9, 21: 9 }, 5);

@@ -8,6 +8,7 @@ export interface CardapioItem {
   /** Composição do cadastro. */
   detalhe: string | null;
   categoria: string;
+  subcategoria: string | null;
   preco: number;
   foto: string | null;
   disponivel: number;
