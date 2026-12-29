@@ -25,7 +25,8 @@ import { DiscrepancyModal, discrepancyHistory } from '@/components/requests/Disc
 import { QuickEditItemModal, observationReasonLabel } from '@/components/requests/QuickEditItemModal';
 import { LabelPrintModal, TEMPLATE_LABELS, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
 // Pedidos de Compra — DESATIVADO da navegação (ver components/Sidebar.tsx). Import e componente mantidos para reativação futura.
-import { EcommercePage } from '@/components/ecommerce/EcommercePage';
+import { EcommercePage, type ItemCatalogo } from '@/components/ecommerce/EcommercePage';
+import { CardapioCampos, colunasCardapio, type EdicaoCardapio } from '@/components/ecommerce/CardapioCampos';
 import { PurchaseOrderManager } from '@/components/orders/PurchaseOrderManager';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { FinanceManager } from '@/components/finance/FinanceManager';
@@ -125,6 +126,7 @@ const EDIT_REMOTE_FIELDS: { key: string; label: string; kind?: 'money' | 'num' |
   { key: 'subcategory', label: 'Subcategoria' },
   { key: 'manufacturerId', label: 'Fabricante', kind: 'manufacturer' },
   { key: 'composicao', label: 'Composição' },
+  { key: 'caracteristicas', label: 'Características' },
   { key: 'minStock', label: 'Estoque mínimo', kind: 'num' },
   { key: 'price', label: 'Preço de venda', kind: 'money', stock: true },
   { key: 'count', label: 'Estoque', kind: 'num', stock: true },
@@ -148,6 +150,7 @@ const editFormValuesFromRow = (row: any): Record<string, any> => ({
   subcategory: row.subcategory || 'Geral',
   manufacturerId: row.manufacturer_id ?? null,
   composicao: row.composicao ?? null,
+  caracteristicas: row.caracteristicas ?? null,
   minStock: row.min_stock ?? null,
   price: Number(row.price) || 0,
   count: Number(row.count) || 0,
@@ -165,11 +168,15 @@ const editFormValuesFromForm = (p: any): Record<string, any> => ({
   subcategory: p.subcategory || 'Geral',
   manufacturerId: p.manufacturerId ?? null,
   composicao: p.composicao ?? null,
+  caracteristicas: p.caracteristicas ?? null,
   minStock: p.minStock ?? null,
   price: Number(p.price) || 0,
   count: Number(p.count) || 0,
   costPrice: Number(p.costPrice) || 0,
 });
+// Características: uma por linha, sem linhas vazias.
+const limparLinhas = (v: any): string | null =>
+  String(v ?? '').split('\n').map(l => l.trim()).filter(Boolean).join('\n') || null;
 const isBlankValue = (v: any) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 const sameEditValue = (a: any, b: any) => {
   if (isBlankValue(a) && isBlankValue(b)) return true;
@@ -182,7 +189,7 @@ const sameMoney = (a: any, b: any) => Math.abs((Number(a) || 0) - (Number(b) || 
 const PRODUCT_COLUMN_FORM_KEY: Record<string, string> = {
   sku: 'sku', internal_code: 'sku', name: 'name', image: 'image', status: 'status', location: 'location',
   ean: 'ean', ncm: 'ncm', category: 'category', subcategory: 'subcategory', brand: 'manufacturerId',
-  manufacturer_id: 'manufacturerId', composicao: 'composicao', min_stock: 'minStock',
+  manufacturer_id: 'manufacturerId', composicao: 'composicao', caracteristicas: 'caracteristicas', min_stock: 'minStock',
   count: 'count', is_low: 'count', price: 'price',
 };
 
@@ -1262,6 +1269,10 @@ export default function Page() {
   const [showFilters, setShowFilters] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  // Editar Produto aberto pela página E-commerce: versão simples, presa à loja do catálogo.
+  const [editCardapio, setEditCardapio] = useState<EdicaoCardapio | null>(null);
+  const editCardapioBaseRef = useRef<EdicaoCardapio | null>(null);
+  const [cardapioVersao, setCardapioVersao] = useState(0);
   useEffect(() => {
     // Ao fechar a modal de Editar Produto, atualiza quais produtos têm Produto Mãe
     // cadastrado (badge do card), já que a aba "Produto Mãe" pode ter sido usada.
@@ -1273,10 +1284,10 @@ export default function Page() {
   const [isEditingProductFields, setIsEditingProductFields] = useState(false);
   useEffect(() => {
     if (showEditModal) {
-      setIsEditingProductFields(false);
+      setIsEditingProductFields(!!editCardapio); // aberto pelo E-commerce, já entra editando
       setShowDeleteConfirm(false);
     }
-  }, [showEditModal]);
+  }, [showEditModal]); // eslint-disable-line react-hooks/exhaustive-deps
   const [addStatus, setAddStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [editStatus, setEditStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [addError, setAddError] = useState('');
@@ -1305,6 +1316,7 @@ export default function Page() {
     brand: '',
     manufacturerId: null as string | null,
     composicao: '',
+    caracteristicas: '',
     minStock: null as number | null,
   });
   const [newProductExtraEans, setNewProductExtraEans] = useState<EanCodeEntry[]>([]);
@@ -3457,6 +3469,8 @@ export default function Page() {
         brand: selectedManufacturer?.name || 'Geral',
         manufacturer_id: newProduct.manufacturerId,
         composicao: newProduct.composicao?.trim() || null,
+        // Só vai quando preenchido: sem o SQL 20261230 a coluna não existe e o cadastro falharia.
+        ...(limparLinhas(newProduct.caracteristicas) ? { caracteristicas: limparLinhas(newProduct.caracteristicas) } : {}),
         min_stock: newProduct.minStock,
         internal_code: newProduct.sku,
         is_featured: false,
@@ -3518,6 +3532,7 @@ export default function Page() {
         brand: '',
         manufacturerId: null,
         composicao: '',
+        caracteristicas: '',
         minStock: null,
       });
       setNewProductExtraEans([]);
@@ -3598,6 +3613,7 @@ export default function Page() {
         brand: editedManufacturer?.name || '',
         manufacturer_id: editingProduct.manufacturerId,
         composicao: editingProduct.composicao?.trim() || null,
+        caracteristicas: limparLinhas(editingProduct.caracteristicas),
         min_stock: editingProduct.minStock === '' || editingProduct.minStock === undefined ? null : editingProduct.minStock,
         internal_code: editingProduct.sku,
         ...(isPrimaryCompanySelected ? { is_low: editCount < 5 } : {}),
@@ -3617,6 +3633,9 @@ export default function Page() {
         if (!formKey || formFieldChanged(formKey)) productPatch[col] = val;
       }
 
+      // Confere antes de gravar qualquer coisa: especificação pela metade lança erro aqui.
+      const cardapioNovo = editCardapio ? colunasCardapio(editCardapio, editingProduct.name || '') : null;
+
       if (Object.keys(productPatch).length > 0) {
         const { error } = await supabase
           .from('products')
@@ -3633,7 +3652,7 @@ export default function Page() {
         || !sameMoney(editPrice, editBase.price)
         || !sameMoney(editCostPrice, editBase.costPrice);
       if (editProductCompanyId && stockChanged) {
-        await supabase.from('product_company_stock').upsert({
+        const { error } = await supabase.from('product_company_stock').upsert({
           product_id: editingProduct.id,
           company_id: editProductCompanyId,
           count: editCount,
@@ -3644,6 +3663,7 @@ export default function Page() {
           cost_received_date: new Date().toISOString().slice(0, 10),
           updated_at: new Date().toISOString(),
         }, { onConflict: 'product_id,company_id' });
+        if (error) throw error;
       }
 
       // Sincroniza EANs adicionais: remove os antigos e grava os atuais
@@ -3655,6 +3675,19 @@ export default function Page() {
       }));
       if (extraEanRows.length > 0) {
         await supabase.from('product_ean_codes').insert(extraEanRows);
+      }
+
+      // O cardápio por último: o produto só fica ativo depois que preço e cadastro foram gravados.
+      if (editCardapio && cardapioNovo) {
+        const base = editCardapioBaseRef.current;
+        if (!base || JSON.stringify(cardapioNovo) !== JSON.stringify(colunasCardapio(base, String(editBase?.name ?? '')))) {
+          // .select() confirma a gravação: sem permissão, o banco pode não devolver erro.
+          const { data, error } = await supabase.from('cardapio_produtos')
+            .upsert({ company_id: editCardapio.companyId, product_id: editingProduct.id, ...cardapioNovo, updated_at: new Date().toISOString() }, { onConflict: 'company_id,product_id' })
+            .select('product_id');
+          if (error) throw error;
+          if (!data?.length) throw new Error('Sem permissão para alterar o cardápio.');
+        }
       }
 
       // (Antes, cada edição criava uma requisição "Alteração de produto" para auditoria. Desde
@@ -3694,8 +3727,17 @@ export default function Page() {
       editBaseRef.current = formNow;
       setEditRemoteNotices([]);
 
-      fetchProducts();
+      fetchProducts(editCardapio ? { silent: true } : undefined);
       fetchRequests();
+
+      // Aberto pelo E-commerce: volta para a lista, já atualizada.
+      if (editCardapio) {
+        setShowEditModal(false);
+        setCardapioVersao(v => v + 1);
+        setEditStatus('idle');
+        setTimeout(() => setNotification(null), 1500);
+        return;
+      }
 
       setTimeout(() => {
         setEditStatus('idle');
@@ -7936,9 +7978,31 @@ export default function Page() {
     if (companies.length === 0) fetchCompanies();
     setEditProductCompanyId('');
     setEditProductStockCache({});
+    setEditCardapio(null);
+    setEditStatus('idle');
     setShowEditModal(true);
     setShowDeleteConfirm(false);
   };
+
+  const openEditCardapio = (item: ItemCatalogo, companyId: string) => {
+    const product = products.find(p => p.id === item.id);
+    if (!product) {
+      setNotification({ type: 'error', message: 'Os produtos ainda estão carregando. Tente de novo em instantes.' });
+      setTimeout(() => setNotification(null), 3000);
+      return;
+    }
+    openEditModal(product);
+    const edicao: EdicaoCardapio = {
+      companyId, quantidade: item.quantidade, publicar: item.publicar, nome: item.nome ?? '', especificacoes: item.especificacoes,
+    };
+    editCardapioBaseRef.current = edicao;
+    setEditCardapio(edicao);
+  };
+
+  // Loja em que a janela abre: a do catálogo (E-commerce) ou a do cabeçalho; null = a padrão.
+  const editInitialCompanyId = editCardapio
+    ? (editCardapio.companyId !== primaryCompanyId ? editCardapio.companyId : null)
+    : scopeStockCompanyId;
 
   // Ao abrir o modal (ou assim que a lista de empresas carrega), seleciona a empresa padrão
   // e pré-popula o cache com os valores de products.count/price — que já espelham essa empresa.
@@ -7946,8 +8010,8 @@ export default function Page() {
   // precisa de uma busca própria em vez do atalho síncrono usado para count/price.
   useEffect(() => {
     // Com outra loja selecionada no cabeçalho, o modal já abre nela (valores de product_company_stock).
-    if (showEditModal && editingProduct && primaryCompanyId && !editProductCompanyId && scopeStockCompanyId) {
-      const companyId = scopeStockCompanyId;
+    if (showEditModal && editingProduct && primaryCompanyId && !editProductCompanyId && editInitialCompanyId) {
+      const companyId = editInitialCompanyId;
       setEditProductCompanyId(companyId);
       (async () => {
         const { data } = await supabase.from('product_company_stock')
@@ -7988,7 +8052,7 @@ export default function Page() {
         setEditProductCostPriceDisplay(costPrice > 0 ? costPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
       })();
     }
-  }, [showEditModal, editingProduct, primaryCompanyId, editProductCompanyId, scopeStockCompanyId]);
+  }, [showEditModal, editingProduct, primaryCompanyId, editProductCompanyId, editInitialCompanyId]);
 
   // Troca de Empresa na seção Estoque & Preço: salva a empresa anterior (se o produto já existe
   // e havia edição pendente) e carrega/cacheia os valores da empresa recém-selecionada.
@@ -8330,7 +8394,7 @@ export default function Page() {
                   />
                 )
             ) : activeTab === 'E-commerce' ? (
-                <EcommercePage />
+                <EcommercePage onEditar={openEditCardapio} versao={cardapioVersao} />
             ) : activeTab === 'Notificações' ? (
                 <NotificationsPage
                   notifications={appNotifications}
@@ -8534,6 +8598,7 @@ export default function Page() {
                 title={isEditingProductFields ? 'Concluir edição' : 'Editar campos'}
                 className={cn(
                   'w-[38px] h-[38px] rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-95',
+                  editCardapio && 'invisible',
                   isEditingProductFields
                     ? 'bg-primary text-white'
                     : 'bg-black/[0.06] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.08] text-[#1A1A0E] dark:text-[#F2F0E3]'
@@ -8543,6 +8608,7 @@ export default function Page() {
               </button>
               <h2 className="flex-1 text-center text-[15px] font-extrabold text-[#1A1A0E] dark:text-[#F2F0E3] tracking-tight truncate px-3">Editar Produto</h2>
               <div className="flex items-center gap-2 shrink-0">
+              {!editCardapio && (<>
               <button
                 type="button"
                 onClick={openEditProductLabel}
@@ -8559,6 +8625,7 @@ export default function Page() {
               >
                 <Send size={15} />
               </button>
+              </>)}
               <button
                 type="button"
                 onClick={() => {
@@ -8573,6 +8640,7 @@ export default function Page() {
             </div>
 
             {/* Tabs — pill */}
+            {!editCardapio && (
             <div className="shrink-0 flex items-center gap-2 px-4 py-3 overflow-x-auto border-b border-black/[0.09] dark:border-white/[0.07]">
               <button
                 type="button"
@@ -8629,6 +8697,7 @@ export default function Page() {
                 </span>
               </button>
             </div>
+            )}
 
             <form
               id="editProductForm"
@@ -8868,7 +8937,8 @@ export default function Page() {
                             <select
                               value={editProductCompanyId}
                               onChange={(e) => handleEditProductCompanyChange(e.target.value)}
-                              className={cn(inputCls, 'cursor-pointer')}
+                              disabled={!!editCardapio}
+                              className={cn(inputCls, 'cursor-pointer disabled:cursor-default disabled:opacity-60')}
                             >
                               {companies.length === 0 && <option value="">Nenhuma empresa cadastrada</option>}
                               {companies.map((c: any) => (
@@ -8877,10 +8947,11 @@ export default function Page() {
                             </select>
                           </div>
                           <div className={fieldRowCls}>
-                            <label className={fieldLabelCls}>Quantidade em Estoque</label>
+                            <label className={fieldLabelCls}>{editCardapio ? 'Quantidade nas Caixas de Estoque' : 'Quantidade em Estoque'}</label>
                             <input
                               type="number"
-                              value={isNaN(editingProduct.count) ? 0 : editingProduct.count}
+                              disabled={!!editCardapio}
+                              value={editCardapio ? editCardapio.quantidade : isNaN(editingProduct.count) ? 0 : editingProduct.count}
                               onChange={(e) => setEditingProduct({...editingProduct, count: parseInt(e.target.value || '0') || 0})}
                               onWheel={blockWheelChange}
                               className={inputCls}
@@ -9062,6 +9133,11 @@ export default function Page() {
                             <span className={rowLabelCls}>Composição</span>
                             <span className={cn(rowValueCls, !editingProduct.composicao && 'text-secondary/35 font-semibold')}>{editingProduct.composicao || 'Não definido'}</span>
                           </div>
+                          <div className={rowCls}>
+                            <div className={rowIconCls}><Tag size={12} /></div>
+                            <span className={rowLabelCls}>Características</span>
+                            <span className={cn(rowValueCls, 'whitespace-pre-line', !editingProduct.caracteristicas && 'text-secondary/35 font-semibold')}>{editingProduct.caracteristicas || 'Não definido'}</span>
+                          </div>
                         </>
                       ) : (
                         <>
@@ -9075,10 +9151,21 @@ export default function Page() {
                               className={cn(inputCls, 'resize-none')}
                             />
                           </div>
+                          <div className={fieldRowCls}>
+                            <label className={fieldLabelCls}>Características (uma por linha)</label>
+                            <textarea
+                              value={editingProduct.caracteristicas || ''}
+                              onChange={(e) => setEditingProduct({...editingProduct, caracteristicas: e.target.value})}
+                              placeholder={'Vai ao micro-ondas\nTampa com vedação'}
+                              rows={4}
+                              className={cn(inputCls, 'resize-none')}
+                            />
+                          </div>
                         </>
                       )}
                     </div>
                   </div>
+                  {editCardapio && <CardapioCampos valor={editCardapio} nomeCadastro={editingProduct.name || ''} onChange={setEditCardapio} />}
                   </div>
                 </div>
                   );
@@ -9195,13 +9282,13 @@ export default function Page() {
               <div className="shrink-0 border-t border-black/[0.09] dark:border-white/[0.07] bg-[#EFE8D4]/95 dark:bg-[#1E1E18]/95 backdrop-blur-xl px-4 py-3.5">
                 {!showDeleteConfirm ? (
                   <div className="flex gap-2.5">
-                    <button
+                    {!editCardapio && <button
                       type="button"
                       onClick={() => setShowDeleteConfirm(true)}
                       className="flex-[0_0_34%] bg-primary/[0.08] border-[1.5px] border-primary/[0.22] text-primary font-extrabold text-[11.5px] uppercase tracking-wide py-3.5 rounded-2xl"
                     >
                       Excluir
-                    </button>
+                    </button>}
                     <button
                       type="submit"
                       form="editProductForm"
@@ -9260,6 +9347,7 @@ export default function Page() {
                   <Package size={15} strokeWidth={2.3} />
                 </div>
                 <h2 className="flex-1 min-w-0 truncate text-[15px] font-black text-[#1A1A0E] dark:text-[#F2F0E3]">Editar Produto</h2>
+                {!editCardapio && (<>
                 <button
                   type="button"
                   onClick={openEditProductLabel}
@@ -9278,6 +9366,7 @@ export default function Page() {
                   <Send size={13} strokeWidth={2.5} />
                   Pedir impressão
                 </button>
+                </>)}
                 <button
                   type="button"
                   onClick={() => {
@@ -9370,7 +9459,7 @@ export default function Page() {
                 </div>
 
                 {/* Abas — abaixo da Identificação */}
-                <div className="shrink-0 flex bg-[#EFE7CD] dark:bg-[#181814]">
+                <div className={cn('shrink-0 flex bg-[#EFE7CD] dark:bg-[#181814]', editCardapio && 'hidden')}>
                   {([
                     { key: 'dados', label: 'Dados' },
                     { key: 'mae', label: 'Produto Mãe' },
@@ -9422,7 +9511,7 @@ export default function Page() {
                     <BookText size={12} strokeWidth={2.4} />
                     <span className={PM_SEC_TITLE}>Organização, imagem e detalhes</span>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-[112px_minmax(0,1fr)_minmax(0,0.9fr)] gap-3 p-2.5 items-start">
+                  <div className="grid grid-cols-1 md:grid-cols-[112px_minmax(0,1fr)_minmax(0,0.55fr)_minmax(0,0.55fr)] gap-3 p-2.5 items-start">
                     <div className="flex flex-col gap-1.5">
                       <span className={cn(PM_LABEL, 'mb-0')}>Imagem</span>
                       <div className="w-28 h-28 bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10] overflow-hidden flex items-center justify-center text-on-surface/25">
@@ -9512,6 +9601,15 @@ export default function Page() {
                         className={cn(PM_FIELD, 'h-28 py-2 resize-none leading-[1.45]')}
                       />
                     </div>
+                    <div className="min-w-0">
+                      <label className={PM_LABEL} title="Aparecem no cardápio digital">Características (uma por linha)</label>
+                      <textarea
+                        value={editingProduct.caracteristicas || ''}
+                        onChange={(e) => setEditingProduct({...editingProduct, caracteristicas: e.target.value})}
+                        placeholder={'Vai ao micro-ondas\nTampa com vedação'}
+                        className={cn(PM_FIELD, 'h-28 py-2 resize-none leading-[1.45]')}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -9524,19 +9622,21 @@ export default function Page() {
                   <div className="grid grid-cols-2 md:grid-cols-[minmax(0,1.2fr)_92px_92px_112px_112px_92px_minmax(0,1fr)] gap-2.5 p-2.5 items-end">
                     <div className="min-w-0">
                       <label className={PM_LABEL}>Empresa</label>
-                      <select value={editProductCompanyId} onChange={(e) => handleEditProductCompanyChange(e.target.value)} className={cn(PM_FIELD, 'cursor-pointer font-bold')}>
+                      <select value={editProductCompanyId} onChange={(e) => handleEditProductCompanyChange(e.target.value)} disabled={!!editCardapio} className={cn(PM_FIELD, 'cursor-pointer font-bold disabled:cursor-default disabled:opacity-60')}>
                         {companies.length === 0 && <option value="">Nenhuma empresa cadastrada</option>}
                         {companies.map((c: any) => <option key={c.id} value={c.id}>{c.nome_fantasia}</option>)}
                       </select>
                     </div>
                     <div className="min-w-0">
-                      <label className={PM_LABEL}>Qtd. estoque</label>
+                      <label className={PM_LABEL}>{editCardapio ? 'Qtd. caixas' : 'Qtd. estoque'}</label>
                       <input
                         type="number"
-                        value={isNaN(editingProduct.count) ? 0 : editingProduct.count}
+                        disabled={!!editCardapio}
+                        title={editCardapio ? 'Soma das caixas de estoque desta loja. Para mudar, use a página Estoque.' : undefined}
+                        value={editCardapio ? editCardapio.quantidade : isNaN(editingProduct.count) ? 0 : editingProduct.count}
                         onChange={(e) => setEditingProduct({...editingProduct, count: parseInt(e.target.value || '0') || 0})}
                         onWheel={blockWheelChange}
-                        className={cn(PM_FIELD, 'text-right font-mono font-medium')}
+                        className={cn(PM_FIELD, 'text-right font-mono font-medium disabled:opacity-60')}
                       />
                     </div>
                     <div className="min-w-0">
@@ -9596,6 +9696,7 @@ export default function Page() {
                     </div>
                   </div>
                 </div>
+                {editCardapio && <CardapioCampos valor={editCardapio} nomeCadastro={editingProduct.name || ''} onChange={setEditCardapio} />}
                 </>
                   );
                 })()}
@@ -9700,7 +9801,7 @@ export default function Page() {
 
                 {/* Rodapé — Excluir / Cancelar / Salvar (Salvar e Excluir só valem para a aba Dados) */}
                 <div className="shrink-0 flex items-center gap-2 px-3.5 py-2.5 bg-[#EFE7CD] dark:bg-[#181814] border-t border-[#DDD2B0] dark:border-white/[0.08]">
-                  {editProductTab === 'dados' && (
+                  {editProductTab === 'dados' && !editCardapio && (
                     <button
                       type="button"
                       onClick={() => setShowDeleteConfirm(true)}
@@ -10605,6 +10706,16 @@ export default function Page() {
                           className={cn(inputCls, 'resize-none')}
                         />
                       </div>
+                      <div className={fieldRowCls}>
+                        <label className={fieldLabelCls}>Características (uma por linha)</label>
+                        <textarea
+                          value={newProduct.caracteristicas || ''}
+                          onChange={(e) => setNewProduct({...newProduct, caracteristicas: e.target.value})}
+                          placeholder={'Vai ao micro-ondas\nTampa com vedação'}
+                          rows={4}
+                          className={cn(inputCls, 'resize-none')}
+                        />
+                      </div>
                     </div>
                   </div>
                   </div>
@@ -10769,7 +10880,7 @@ export default function Page() {
                       <BookText size={12} strokeWidth={2.4} />
                       <span className={PM_SEC_TITLE}>Organização, imagem e detalhes</span>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-[112px_minmax(0,1fr)_minmax(0,0.9fr)] gap-3 p-2.5 items-start">
+                    <div className="grid grid-cols-1 md:grid-cols-[112px_minmax(0,1fr)_minmax(0,0.55fr)_minmax(0,0.55fr)] gap-3 p-2.5 items-start">
                       <div className="flex flex-col gap-1.5">
                         <span className={cn(PM_LABEL, 'mb-0')}>Imagem</span>
                         <div className="w-28 h-28 bg-white dark:bg-[#1E1E18] border border-[#E0D8BF] dark:border-white/[0.10] overflow-hidden flex items-center justify-center text-on-surface/25">
@@ -10856,6 +10967,15 @@ export default function Page() {
                           value={newProduct.composicao || ''}
                           onChange={(e) => setNewProduct({...newProduct, composicao: e.target.value})}
                           placeholder="Ingredientes / composição do produto..."
+                          className={cn(PM_FIELD, 'h-28 py-2 resize-none leading-[1.45]')}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label className={PM_LABEL} title="Aparecem no cardápio digital">Características (uma por linha)</label>
+                        <textarea
+                          value={newProduct.caracteristicas || ''}
+                          onChange={(e) => setNewProduct({...newProduct, caracteristicas: e.target.value})}
+                          placeholder={'Vai ao micro-ondas\nTampa com vedação'}
                           className={cn(PM_FIELD, 'h-28 py-2 resize-none leading-[1.45]')}
                         />
                       </div>

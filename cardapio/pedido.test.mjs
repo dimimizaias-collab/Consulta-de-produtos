@@ -7,6 +7,8 @@ const lista = P.lerProdutos({ produtos: [bruto('A', 7.9), bruto('B', 0.1, 10), b
 assert.deepEqual(lista.map(p => p.codigo), ['A', 'B', 'C']);
 assert.equal(lista[0].nome, 'A nome');
 assert.equal(lista[2].foto, null);
+assert.deepEqual([P.lerProdutos({ produtos: [bruto('G', 1, 5, { marca: ' Rainha ', detalhe: 'Vidro' })] })[0]].map(p => [p.marca, p.composicao]), [['Rainha', 'Vidro']]);
+assert.equal(lista[0].marca, '');
 assert.deepEqual(lista[2].especificacoes, [{ nome: 'Cor', valor: 'Azul' }]);
 assert.throws(() => P.lerProdutos({ erro: 'x' }));
 

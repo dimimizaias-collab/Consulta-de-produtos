@@ -100,7 +100,7 @@ function desenharLista() {
 
   const q = semAcento($('busca').value).trim().split(/\s+/);
   const visiveis = produtos.filter(p => (!categoria || p.categoria === categoria)
-    && q.every(t => semAcento(`${p.nome} ${p.categoria} ${p.codigo} ${p.detalhe}`).includes(t)));
+    && q.every(t => semAcento(`${p.nome} ${p.categoria} ${p.codigo} ${p.marca} ${p.composicao}`).includes(t)));
   if (!visiveis.length) {
     $('lista').replaceChildren(el('p', { className: 'estado', textContent: produtos.length ? 'Nenhum produto encontrado. Tente outra palavra ou categoria.' : 'Ainda não há produtos no cardápio. Volte em breve.' }));
     return;
@@ -118,14 +118,14 @@ function botaoFechar(dialogo) {
   return b;
 }
 function abrirProduto(p) {
+  const ficha = [{ nome: 'Marca', valor: p.marca }, { nome: 'Composição', valor: p.composicao }, ...p.especificacoes].filter(e => e.valor);
   const d = $('produto');
   d.replaceChildren(
     el('div', { className: 'cabeca' }, el('h2', { id: 'produto-nome', textContent: p.nome }), botaoFechar(d)),
     el('div', { className: 'corpo' },
       foto(p),
-      p.detalhe ? el('p', { textContent: p.detalhe }) : null,
       p.caracteristicas.length ? el('ul', {}, ...p.caracteristicas.map(c => el('li', { textContent: c }))) : null,
-      p.especificacoes.length ? el('dl', {}, ...p.especificacoes.flatMap(e => [el('dt', { textContent: e.nome }), el('dd', { textContent: e.valor })])) : null,
+      ficha.length ? el('dl', {}, ...ficha.flatMap(e => [el('dt', { textContent: e.nome }), el('dd', { textContent: e.valor })])) : null,
       el('p', { textContent: `Código: ${p.codigo}` })),
     el('div', { className: 'pe' }, seletor(p)));
   d.showModal();

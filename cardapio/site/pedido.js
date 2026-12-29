@@ -13,7 +13,8 @@ export function lerProdutos(resposta) {
   return resposta.produtos.filter(p => p && p.codigo && p.nome && centavos(p.preco) > 0 && p.disponivel > 0).map(p => ({
     codigo: String(p.codigo),
     nome: linha(p.nome),
-    detalhe: linha(p.detalhe),
+    marca: linha(p.marca),
+    composicao: linha(p.detalhe),
     categoria: linha(p.categoria) || 'Geral',
     preco: centavos(p.preco),
     foto: /^https:\/\//i.test(p.foto ?? '') ? p.foto : null,

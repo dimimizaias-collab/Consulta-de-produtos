@@ -7,7 +7,6 @@ import { supabase } from '@/lib/supabase';
 import { useCompanyScope } from '@/lib/company-scope';
 import { btnCls, inputCls, sectionCls, segBtnCls, segCls } from '@/components/inventory/labelUi';
 import { CatalogoImportModal } from './CatalogoImportModal';
-import { ProdutoCatalogoModal } from './ProdutoCatalogoModal';
 
 export interface Especificacao { nome: string; valor: string }
 
@@ -18,8 +17,9 @@ export interface ItemCatalogo {
   sku: string | null;
   ean: string | null;
   foto: string | null;
-  /** null = ainda não configurado: vale o nome do cadastro. */
+  /** Nome só do cardápio; null = vale o nome do cadastro. */
   nome: string | null;
+  marca: string | null;
   categoria: string | null;
   publicar: boolean;
   caracteristicas: string[];
@@ -27,9 +27,6 @@ export interface ItemCatalogo {
   preco: number | null;
   quantidade: number;
 }
-/** O que a página grava. Sem características/especificações, o banco mantém as que já existem. */
-export type CamposCatalogo = { nome: string; categoria: string | null; publicar: boolean }
-  & Partial<Pick<ItemCatalogo, 'caracteristicas' | 'especificacoes'>>;
 type Filtro = 'todos' | 'ativos' | 'pendentes' | 'inativos';
 
 // Mesma margem padrão do servidor (CARDAPIO_MARGEM): até este saldo o produto não aparece ao cliente.
@@ -43,9 +40,9 @@ export const fmtPreco = (v: number | null) =>
 const pendencia = (i: ItemCatalogo): string | null =>
   !i.publicar ? null : !(Number(i.preco) > 0) ? 'sem preço' : i.quantidade <= MARGEM ? 'saldo baixo' : null;
 
-const Linha = memo(function Linha({ item, onSalvar, onEditar }: {
+const Linha = memo(function Linha({ item, onPublicar, onEditar }: {
   item: ItemCatalogo;
-  onSalvar: (id: string, campos: CamposCatalogo) => Promise<string | null>;
+  onPublicar: (id: string, publicar: boolean) => Promise<string | null>;
   onEditar: (item: ItemCatalogo) => void;
 }) {
   const [salvando, setSalvando] = useState(false);
@@ -56,7 +53,7 @@ const Linha = memo(function Linha({ item, onSalvar, onEditar }: {
 
   const alternar = async () => {
     setSalvando(true);
-    setErro(await onSalvar(item.id, { nome, categoria: item.categoria, publicar: !item.publicar }) ?? '');
+    setErro(await onPublicar(item.id, !item.publicar) ?? '');
     setSalvando(false);
   };
 
@@ -81,7 +78,7 @@ const Linha = memo(function Linha({ item, onSalvar, onEditar }: {
       <div className="flex-1 min-w-0">
         <p className="line-clamp-2 sm:line-clamp-1 break-words text-[13px] leading-tight font-bold text-on-surface">{nome}</p>
         <p className="truncate text-[11px] font-semibold text-on-surface/50">
-          {item.categoria ?? 'Sem categoria'}{detalhes > 0 && ` · ${detalhes} detalhe${detalhes > 1 ? 's' : ''}`}{item.sku && ` · SKU ${item.sku}`}
+          {item.categoria ?? 'Sem categoria'}{item.marca && ` · ${item.marca}`}{detalhes > 0 && ` · ${detalhes} detalhe${detalhes > 1 ? 's' : ''}`}{item.sku && ` · SKU ${item.sku}`}
         </p>
         {erro && <p className="text-[11px] font-bold text-[#D81E1E]">{erro}</p>}
       </div>
@@ -98,7 +95,12 @@ const Linha = memo(function Linha({ item, onSalvar, onEditar }: {
   );
 });
 
-export function EcommercePage() {
+export function EcommercePage({ onEditar, versao }: {
+  /** Abre o cadastro do produto (a janela fica em app/page.tsx). */
+  onEditar: (item: ItemCatalogo, companyId: string) => void;
+  /** Muda quando o cadastro é salvo, para recarregar a lista. */
+  versao: number;
+}) {
   const { company, companies } = useCompanyScope();
   const [escolhida, setEscolhida] = useState<string | null>(null);
   useEffect(() => { try { setEscolhida(localStorage.getItem(STORAGE_KEY)); } catch {} }, []);
@@ -118,12 +120,14 @@ export function EcommercePage() {
           {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia}</option>)}
         </select>
       </label>
-      {loja && <Catalogo key={loja.id} companyId={loja.id} companyName={loja.nome_fantasia} />}
+      {loja && <Catalogo key={loja.id} companyId={loja.id} companyName={loja.nome_fantasia} onEditar={onEditar} versao={versao} />}
     </div>
   );
 }
 
-function Catalogo({ companyId, companyName }: { companyId: string; companyName: string }) {
+function Catalogo({ companyId, companyName, onEditar, versao }: {
+  companyId: string; companyName: string; onEditar: (item: ItemCatalogo, companyId: string) => void; versao: number;
+}) {
   const [itens, setItens] = useState<ItemCatalogo[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
@@ -131,7 +135,6 @@ function Catalogo({ companyId, companyName }: { companyId: string; companyName: 
   const [filtro, setFiltro] = useState<Filtro>('todos');
   const [categoria, setCategoria] = useState('');
   const [importando, setImportando] = useState(false);
-  const [editando, setEditando] = useState<ItemCatalogo | null>(null);
 
   const carregar = useCallback(async () => {
     setErro('');
@@ -144,18 +147,18 @@ function Catalogo({ companyId, companyName }: { companyId: string; companyName: 
     } else setItens(data ?? []);
     setCarregando(false);
   }, [companyId]);
-  useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { carregar(); }, [carregar, versao]);
 
-  const salvar = useCallback(async (id: string, campos: CamposCatalogo): Promise<string | null> => {
+  const publicarItem = useCallback(async (id: string, publicar: boolean): Promise<string | null> => {
     // .select() confirma a gravação: sem permissão, o banco pode não devolver erro.
     const { data, error } = await supabase.from('cardapio_produtos')
-      .upsert({ company_id: companyId, product_id: id, ...campos, updated_at: new Date().toISOString() }, { onConflict: 'company_id,product_id' })
+      .upsert({ company_id: companyId, product_id: id, publicar, updated_at: new Date().toISOString() }, { onConflict: 'company_id,product_id' })
       .select('product_id');
     if (error || !data?.length) {
       console.error('[e-commerce] salvar', error);
       return `Não foi salvo: ${error?.message ?? 'sem permissão.'}`;
     }
-    setItens(prev => prev.map(i => (i.id === id ? { ...i, ...campos } : i)));
+    setItens(prev => prev.map(i => (i.id === id ? { ...i, publicar } : i)));
     return null;
   }, [companyId]);
 
@@ -174,7 +177,7 @@ function Catalogo({ companyId, companyName }: { companyId: string; companyName: 
     return itens.filter(i =>
       (filtro === 'todos' || (filtro === 'pendentes' ? !!pendencia(i) : i.publicar === (filtro === 'ativos')))
       && (!categoria || i.categoria === categoria)
-      && (!q || [i.nome, i.nome_cadastro, i.sku, i.ean].some(v => v?.toLowerCase().includes(q))));
+      && (!q || [i.nome, i.nome_cadastro, i.marca, i.sku, i.ean].some(v => v?.toLowerCase().includes(q))));
   }, [itens, busca, filtro, categoria]);
 
   if (erro) {
@@ -190,7 +193,7 @@ function Catalogo({ companyId, companyName }: { companyId: string; companyName: 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-64">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface/30 pointer-events-none" />
-          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, SKU ou EAN…" className={cn(inputCls, 'pl-8')} />
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, marca, SKU ou EAN…" className={cn(inputCls, 'pl-8')} />
         </div>
         <select value={categoria} onChange={e => setCategoria(e.target.value)} aria-label="Filtrar por categoria" className={cn(inputCls, 'w-auto')}>
           <option value="">Todas as categorias</option>
@@ -213,10 +216,9 @@ function Catalogo({ companyId, companyName }: { companyId: string; companyName: 
           <p className="py-10 text-center text-[12px] font-semibold text-on-surface/45">
             {itens.length === 0 ? 'Nenhum produto nas caixas desta loja.' : 'Nenhum produto com esse filtro.'}
           </p>
-        ) : visiveis.map(i => <Linha key={i.id} item={i} onSalvar={salvar} onEditar={setEditando} />)}
+        ) : visiveis.map(i => <Linha key={i.id} item={i} onPublicar={publicarItem} onEditar={i => onEditar(i, companyId)} />)}
       </div>
 
-      {editando && <ProdutoCatalogoModal item={editando} categorias={categorias} onSalvar={salvar} onClose={() => setEditando(null)} />}
       {importando && <CatalogoImportModal companyId={companyId} companyName={companyName} onClose={() => setImportando(false)} onChanged={carregar} />}
     </div>
   );

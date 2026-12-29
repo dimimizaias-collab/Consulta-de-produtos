@@ -4,6 +4,8 @@
 export interface CardapioItem {
   codigo: string;
   nome: string;
+  marca: string | null;
+  /** Composição do cadastro. */
   detalhe: string | null;
   categoria: string;
   preco: number;

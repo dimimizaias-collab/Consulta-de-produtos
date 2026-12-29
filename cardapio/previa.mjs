@@ -9,7 +9,7 @@ const TIPOS = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/jav
 const csp = readFileSync(new URL('./nginx.conf', import.meta.url), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('connect-src', "connect-src 'self'");
 const p = (codigo, nome, categoria, preco, disponivel, extra = {}) => ({ codigo, nome, categoria, preco, disponivel, detalhe: null, foto: null, caracteristicas: [], especificacoes: [], ...extra });
 const EXEMPLO = [
-  p('EX-1', 'Porta-frios 3 litros com tampa', 'Cozinha', 14.5, 6, { caracteristicas: ['Vai à geladeira', 'Empilhável'], especificacoes: [{ nome: 'Capacidade', valor: '3000 ml' }, { nome: 'Material', valor: 'Plástico' }] }),
+  p('EX-1', 'Porta-frios 3 litros com tampa', 'Cozinha', 14.5, 6, { caracteristicas: ['Vai à geladeira', 'Empilhável'], marca: 'Rainha', detalhe: 'Polipropileno', especificacoes: [{ nome: 'Capacidade', valor: '3000 ml' }] }),
   p('EX-2', 'Copo americano 190 ml', 'Cozinha', 1.99, 10), p('EX-3', 'Escorredor de arroz', 'Cozinha', 8.9, 2),
   p('EX-4', 'Balde 8 litros', 'Limpeza', 11.9, 10), p('EX-5', 'Vassoura de cerdas macias com cabo de madeira 1,20 m', 'Limpeza', 15.9, 7),
   p('EX-6', 'Caderno brochura 96 folhas', 'Papelaria', 6.5, 10), p('EX-7', 'Pregador de roupa, 12 unidades', 'Geral', 3.99, 1),
