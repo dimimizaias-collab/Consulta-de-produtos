@@ -5,7 +5,7 @@ import { AlertTriangle, Building2, Edit2, FileSpreadsheet, ImageOff, Loader2, Se
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import { useCompanyScope } from '@/lib/company-scope';
-import { btnCls, inputCls, sectionCls, segBtnCls, segCls } from '@/components/inventory/labelUi';
+import { btnCls, inputCls, sectionCls } from '@/components/inventory/labelUi';
 import { CatalogoImportModal } from './CatalogoImportModal';
 
 export interface Especificacao { nome: string; valor: string }
@@ -33,7 +33,6 @@ type Filtro = 'todos' | 'ativos' | 'pendentes' | 'inativos';
 
 // Mesma margem padrão do servidor (CARDAPIO_MARGEM): até este saldo o produto não aparece ao cliente.
 const MARGEM = 2;
-const STORAGE_KEY = 'ecommerce-company';
 
 export const fmtPreco = (v: number | null) =>
   v && v > 0 ? Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : 'sem preço';
@@ -103,26 +102,31 @@ export function EcommercePage({ onEditar, versao }: {
   /** Muda quando o cadastro é salvo, para recarregar a lista. */
   versao: number;
 }) {
-  const { company, companies } = useCompanyScope();
-  const [escolhida, setEscolhida] = useState<string | null>(null);
-  useEffect(() => { try { setEscolhida(localStorage.getItem(STORAGE_KEY)); } catch {} }, []);
-  // A loja do catálogo é lembrada aqui e não muda o "Visualizar dados de" das outras páginas.
-  const loja = companies.find(c => c.id === escolhida) ?? company ?? (companies.length === 1 ? companies[0] : null);
-  const escolher = (id: string) => {
-    setEscolhida(id);
-    try { localStorage.setItem(STORAGE_KEY, id); } catch {}
-  };
+  // A loja do usuário: "Visualizar dados de" (admin) ou a que ele escolheu no Estoque (demais).
+  const { estoqueCompany, companies, isAdmin, setEstoqueCompany } = useCompanyScope();
+  // Admin em "Todas" ou "Pessoal": a escolha vale só enquanto a página está aberta, para não
+  // filtrar as outras páginas (no celular não há a lista do topo para desfazer).
+  const [provisoria, setProvisoria] = useState<string | null>(null);
+  const loja = estoqueCompany ?? companies.find(c => c.id === provisoria) ?? (companies.length === 1 ? companies[0] : null);
 
+  if (loja) {
+    return (
+      <div className="!mt-0">
+        <Catalogo key={loja.id} companyId={loja.id} companyName={loja.nome_fantasia} onEditar={onEditar} versao={versao} />
+      </div>
+    );
+  }
+  if (!companies.length) return null;
   return (
     <div className="!mt-0 space-y-3">
-      <label className="flex flex-wrap items-center gap-2 text-[12px] font-bold text-on-surface/60">
-        <Building2 size={14} /> Loja do catálogo
-        <select value={loja?.id ?? ''} onChange={e => escolher(e.target.value)} className={cn(inputCls, 'w-auto max-w-full')}>
-          <option value="" disabled>Escolha a loja</option>
-          {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia}</option>)}
-        </select>
-      </label>
-      {loja && <Catalogo key={loja.id} companyId={loja.id} companyName={loja.nome_fantasia} onEditar={onEditar} versao={versao} />}
+      <p className="text-[13px] font-bold text-on-surface/70">De qual loja é o catálogo?</p>
+      <div className="flex flex-wrap gap-2">
+        {companies.map(c => (
+          <button key={c.id} type="button" onClick={() => (isAdmin ? setProvisoria : setEstoqueCompany)(c.id)} className={btnCls}>
+            <Building2 size={14} /> {c.nome_fantasia}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -201,11 +205,11 @@ function Catalogo({ companyId, companyName, onEditar, versao }: {
           <option value="">Todas as categorias</option>
           {categorias.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
-        <div className={cn(segCls, 'flex-wrap !shrink max-w-full')}>
-          {([['todos', 'Todos'], ['ativos', 'Ativos'], ['pendentes', 'Ativos que não aparecem'], ['inativos', 'Inativos']] as const).map(([v, rotulo]) => (
-            <button key={v} type="button" onClick={() => setFiltro(v)} className={segBtnCls(filtro === v)}>{rotulo} ({contagem[v]})</button>
+        <select value={filtro} onChange={e => setFiltro(e.target.value as Filtro)} aria-label="Filtrar por situação" className={cn(inputCls, 'w-auto')}>
+          {([['todos', 'Todos os produtos'], ['ativos', 'Ativos'], ['pendentes', 'Ativos que não aparecem'], ['inativos', 'Inativos']] as const).map(([v, rotulo]) => (
+            <option key={v} value={v}>{rotulo} ({contagem[v]})</option>
           ))}
-        </div>
+        </select>
         <button type="button" onClick={() => setImportando(true)} disabled={carregando} className={cn(btnCls, 'sm:ml-auto')}>
           <FileSpreadsheet size={14} /> Importar planilha
         </button>
