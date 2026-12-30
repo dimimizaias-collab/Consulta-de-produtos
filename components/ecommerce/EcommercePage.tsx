@@ -28,7 +28,10 @@ export interface ItemCatalogo {
   caracteristicas: string[];
   especificacoes: Especificacao[];
   preco: number | null;
+  /** Saldo das caixas. */
   quantidade: number;
+  /** Em pedidos abertos. Ausente até rodar 20270103_pedidos_reserva.sql. */
+  reservado?: number;
 }
 type Filtro = 'todos' | 'ativos' | 'pendentes' | 'inativos';
 
@@ -40,7 +43,7 @@ export const fmtPreco = (v: number | null) =>
 
 /** Por que um produto ativo não aparece ao cliente. */
 const pendencia = (i: ItemCatalogo): string | null =>
-  !i.publicar ? null : !(Number(i.preco) > 0) ? 'sem preço' : i.quantidade <= MARGEM ? 'saldo baixo' : null;
+  !i.publicar ? null : !(Number(i.preco) > 0) ? 'sem preço' : i.quantidade - (i.reservado ?? 0) <= MARGEM ? 'saldo baixo' : null;
 
 const Linha = memo(function Linha({ item, onPublicar, onEditar }: {
   item: ItemCatalogo;
@@ -89,6 +92,7 @@ const Linha = memo(function Linha({ item, onPublicar, onEditar }: {
         <p className={aviso ? 'text-[#92400E] dark:text-[#FCD34D]' : 'text-on-surface/45'} title={aviso ? 'Ativo, mas não aparece ao cliente' : undefined}>
           {aviso === 'saldo baixo' ? `saldo baixo: ${item.quantidade}` : `${item.quantidade} un.`}
         </p>
+        {!!item.reservado && <p className="text-[11px] text-on-surface/60" title="Unidades em pedidos ainda não concluídos">{item.reservado} em pedidos</p>}
       </div>
       <button type="button" onClick={() => onEditar(item)} aria-label={`Editar ${nome}`} className={cn(btnCls, 'shrink-0 px-3')}>
         <Edit2 size={13} /> <span className="hidden sm:inline">Editar</span>

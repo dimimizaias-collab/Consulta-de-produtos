@@ -17,7 +17,8 @@ await db.exec(`
   CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT current_user::text $$;
   CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('teste.uid', true), '')::uuid $$;
   GRANT USAGE ON SCHEMA auth TO anon, authenticated;
-  CREATE TABLE usuarios (auth_user_id uuid, role text, ativo boolean);
+  CREATE TABLE hr_employees (id uuid PRIMARY KEY, nome text);
+  CREATE TABLE usuarios (auth_user_id uuid, role text, ativo boolean, employee_id uuid, email text);
   CREATE SCHEMA storage;
   GRANT USAGE ON SCHEMA storage TO anon, authenticated;
   CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
@@ -57,7 +58,7 @@ assert.deepEqual([primeira, await migrado()], Array(2).fill([['Azul\nLisa', null
 await db.exec(`DELETE FROM companies WHERE id IN ('${id(8)}','${id(9)}'); DELETE FROM products`);
 console.log('ok - migração: copia características, nome acompanha o cadastro, rodar de novo não muda nada');
 
-for (let i = 0; i < 2; i++) for (const m of ['20261231_cardapio_subcategoria', '20270102_cardapio_fotos']) await db.exec(ler(`migrations/${m}.sql`));
+for (let i = 0; i < 2; i++) for (const m of ['20261231_cardapio_subcategoria', '20270101_pedidos', '20270102_cardapio_fotos', '20270103_pedidos_reserva']) await db.exec(ler(`migrations/${m}.sql`));
 
 const LOJA = id(1), OUTRA = id(2);
 await db.query(`INSERT INTO companies VALUES ($1,'Padrão','',  '2025-01-01'), ($2,'Outra','', '2026-01-01')`, [LOJA, OUTRA]);

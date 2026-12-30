@@ -18,12 +18,12 @@ await db.exec(`
   CREATE TABLE usuarios (auth_user_id uuid, employee_id uuid, email text, role text, ativo boolean);
   CREATE TABLE companies (id uuid PRIMARY KEY, nome_fantasia text, created_at timestamptz);
   CREATE TABLE products (id uuid PRIMARY KEY, sku text, ean text, name text NOT NULL, image text, category text, subcategory text,
-    composicao text, price numeric DEFAULT 0, brand text);
+    composicao text, caracteristicas text, price numeric DEFAULT 0, brand text);
   CREATE TABLE product_company_stock (product_id uuid, company_id uuid, price numeric(12,2) DEFAULT 0, cost_price numeric(12,2) DEFAULT 0,
     count int DEFAULT 0, price_received_date date, cost_received_date date, updated_at timestamptz, UNIQUE (product_id, company_id));
 `);
 for (const f of ['20260617_estoque', '20260703_estoque_planta', '20261128_estoque_por_loja', '20261229_cardapio_publico', '20261230_cardapio_cadastro',
-  '20261231_cardapio_subcategoria', '20270101_pedidos', '20270101_pedidos']) await db.exec(ler(f + '.sql'));
+  '20261231_cardapio_subcategoria', '20270101_pedidos', '20270101_pedidos', '20270102_cardapio_fotos', '20270103_pedidos_reserva', '20270103_pedidos_reserva']) await db.exec(ler(f + '.sql'));
 
 const LOJA = id(1), OUTRA = id(2);
 const [ADMIN, GERENTE, CAIXA, INATIVO, SEMREG] = [901, 902, 903, 904, 905].map(id);
@@ -50,7 +50,8 @@ const cancelar = async t => (await como('service_role', null, 'SELECT pedido_can
 const linha = async t => (await db.query('SELECT * FROM pedidos WHERE token = $1', [t])).rows[0];
 const mudar = async (uid, t, de, para, motivo = null) => como('authenticated', uid, 'SELECT pedido_mudar_status($1, $2, $3, $4)', [(await linha(t)).id, de, para, motivo]);
 let n = 0;
-const teste = async (nome, fn) => { await fn(); n++; console.log(`ok - ${nome}`); };
+// Cada teste começa sem reservas dos anteriores.
+const teste = async (nome, fn) => { await db.exec(`UPDATE pedidos SET status = 'concluido'`); await fn(); n++; console.log(`ok - ${nome}`); };
 
 await teste('cria com preço do banco, guarda cópia dos itens e não mexe no estoque', async () => {
   const caixas = async () => (await db.query('SELECT * FROM box_contents ORDER BY id')).rows;
@@ -75,6 +76,31 @@ await teste('preço adulterado, quantidade a mais, produto oculto ou inexistente
     const r = await criar(d);
     assert.deepEqual([r.erro, r.produtos.length, await linha(d.token)], ['mudou', 2, undefined]);
   }
+});
+await teste('pedido aberto reserva: o segundo cliente só leva o que sobrou', async () => {
+  const saldo = async q => db.query('UPDATE box_contents SET quantity = $1 WHERE product_id = $2', [q, id(51)]);
+  const disp = async () => (await como('service_role', null, 'SELECT cardapio_publico($1, 2, 10) r', [LOJA]))[0].r.find(p => p.codigo === 'S1')?.disponivel;
+  const quer = quantidade => dados({ itens: [{ codigo: 'S1', quantidade, preco: 7.9 }] });
+  await saldo(15);
+  assert.equal(await disp(), 10);
+  const a = quer(10);
+  assert.ok((await criar(a)).pedido);
+  assert.equal(await disp(), 3); // 15 - 10 - margem 2
+  const r = await criar(quer(10));
+  assert.deepEqual([r.erro, r.produtos.find(p => p.codigo === 'S1').disponivel], ['mudou', 3]);
+  assert.ok((await criar(a)).pedido, 'repetir o envio do mesmo pedido continua valendo');
+  const b = quer(3);
+  assert.ok((await criar(b)).pedido);
+  assert.equal(await disp(), undefined);
+  const tela = async () => (await como('authenticated', CAIXA, 'SELECT cardapio_lista($1) r', [LOJA]))[0].r.find(p => p.id === id(51));
+  assert.deepEqual([(await tela()).quantidade, (await tela()).reservado], [15, 13]);
+  for (const s of ['confirmado', 'separacao', 'pronto']) { await mudar(CAIXA, a.token, (await linha(a.token)).status, s); assert.equal(await disp(), undefined); }
+  await cancelar(b.token);
+  assert.equal(await disp(), 3);
+  await saldo(5); await mudar(CAIXA, a.token, 'pronto', 'concluido'); // baixa de 10 nas caixas
+  assert.equal(await disp(), 3);
+  await saldo(8);
+  await assert.rejects(como('anon', null, `SELECT * FROM pedidos_reservado('${LOJA}')`), /permission denied/);
 });
 await teste('mínimo só para entrega', async () => {
   const casa = { tipo: 'casa', rua: 'R', bairro: 'B' };
@@ -126,6 +152,7 @@ await teste('acesso: anon e inativo nada; funcionário lê, não grava direto ne
     await assert.rejects(como('authenticated', ADMIN, sql), /permission denied/);
 });
 await teste('freio: 5 pedidos novos por telefone, 100 por hora na loja', async () => {
+  await db.exec('UPDATE box_contents SET quantity = 9999');
   const telefone = '11999999999';
   for (let i = 0; i < 5; i++) assert.ok((await criar(dados({ telefone }))).pedido);
   assert.equal((await criar(dados({ telefone }))).erro, 'limite');
