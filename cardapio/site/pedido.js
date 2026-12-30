@@ -24,6 +24,7 @@ export function lerProdutos(resposta) {
     categoria: linha(p.categoria) || 'Geral',
     subcategoria: linha(p.subcategoria),
     preco: centavos(p.preco),
+    precoDe: centavos(p.preco_de) > centavos(p.preco) ? centavos(p.preco_de) : 0, // preço normal, riscado; 0 = sem promoção
     fotos: [...new Set(Array.isArray(p.fotos) ? p.fotos : [p.foto])].filter(f => /^https:\/\//i.test(f ?? '')),
     disponivel: Math.floor(p.disponivel),
     caracteristicas: Array.isArray(p.caracteristicas) ? p.caracteristicas.map(linha).filter(Boolean) : [],

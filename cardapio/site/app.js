@@ -63,6 +63,9 @@ function seletor(p) {
 }
 
 // ── Lista ──
+/** Preço normal riscado; null fora de promoção. O "de/por" é só para leitor de tela. */
+const riscado = p => p.precoDe ? el('s', {}, el('span', { className: 'so-leitor', textContent: 'de ' }), reais(p.precoDe), el('span', { className: 'so-leitor', textContent: ' por ' })) : null;
+const etiqueta = p => el('span', { className: 'etiqueta' }, riscado(p), reais(p.preco));
 function foto(p) {
   const [src] = p.fotos;
   const caixa = el('span', { className: src ? 'foto' : 'foto vazia' });
@@ -71,7 +74,7 @@ function foto(p) {
     img.onerror = () => { img.remove(); caixa.classList.add('vazia'); };
     caixa.append(img);
   }
-  caixa.append(el('span', { className: 'etiqueta', textContent: reais(p.preco) }));
+  caixa.append(etiqueta(p));
   return caixa;
 }
 
@@ -103,7 +106,7 @@ function galeria(p) {
   });
   trilho.addEventListener('scroll', marcar, { passive: true });
   marcar();
-  const caixa = el('div', { className: 'foto' }, trilho, el('span', { className: 'etiqueta', textContent: reais(p.preco) }));
+  const caixa = el('div', { className: 'foto' }, trilho, etiqueta(p));
   return el('div', { className: 'galeria' }, caixa, miniaturas);
 }
 const tituloCategoria = c => (c === 'Geral' ? 'Outros produtos' : c);
@@ -191,7 +194,7 @@ function desenharPedido() {
   if (lista.dataset.chave !== chave) {
     lista.dataset.chave = chave;
     lista.replaceChildren(...itens.map(({ produto: p }) =>
-      el('li', {}, el('div', {}, el('span', { className: 'nome', textContent: p.nome }), el('small', { textContent: `${reais(p.preco)} cada` })), seletor(p))));
+      el('li', {}, el('div', {}, el('span', { className: 'nome', textContent: p.nome }), el('small', {}, riscado(p), p.precoDe ? ' ' : null, `${reais(p.preco)} cada`)), seletor(p))));
   }
   $('total').textContent = reais(total);
   const dados = lerDados();

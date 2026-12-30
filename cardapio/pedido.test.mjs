@@ -16,6 +16,10 @@ assert.deepEqual(['PANELA DE PRESSÃO 4,5L', '  óleo  de coco 500ML', 'POTE C/T
 assert.deepEqual([{ foto: 'https://a/1' }, { foto: 'https://a/1', fotos: ['https://a/1', 'https://a/2', 'https://a/2', 'http://a/3', null] }, { fotos: [] }]
   .map(x => P.lerProdutos({ produtos: [bruto('F', 1, 5, x)] })[0].fotos), [['https://a/1'], ['https://a/1', 'https://a/2'], []]);
 assert.equal(lista[0].subcategoria, '');
+// Promoção: o carrinho soma o preço promocional; "de" só aparece se for maior.
+const promo = P.lerProdutos({ produtos: [bruto('P', 9.9, 5, { preco_de: 12 }), bruto('Q', 9.9, 5, { preco_de: 9.9 }), bruto('R', 9.9, 5, { preco_de: null })] });
+assert.deepEqual(promo.map(p => [p.preco, p.precoDe]), [[990, 1200], [990, 0], [990, 0]]);
+assert.equal(P.somar(P.itensDoCarrinho({ P: 2 }, promo)), 1980);
 const subs = P.lerProdutos({ produtos: [bruto('H', 1), bruto('I', 1, 5, { subcategoria: 'Vidro' }), bruto('J', 1, 5, { subcategoria: ' Água ' }), bruto('K', 1, 5, { subcategoria: 'Vidro' })] });
 assert.deepEqual(P.agrupar(subs, 'subcategoria', '').map(([s, l]) => [s, l.map(p => p.codigo)]), [['Água', ['J']], ['Vidro', ['I', 'K']], ['', ['H']]]);
 

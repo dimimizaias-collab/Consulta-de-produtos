@@ -58,7 +58,7 @@ assert.deepEqual([primeira, await migrado()], Array(2).fill([['Azul\nLisa', null
 await db.exec(`DELETE FROM companies WHERE id IN ('${id(8)}','${id(9)}'); DELETE FROM products`);
 console.log('ok - migração: copia características, nome acompanha o cadastro, rodar de novo não muda nada');
 
-for (let i = 0; i < 2; i++) for (const m of ['20261231_cardapio_subcategoria', '20270101_pedidos', '20270102_cardapio_fotos', '20270103_pedidos_reserva']) await db.exec(ler(`migrations/${m}.sql`));
+for (let i = 0; i < 2; i++) for (const m of ['20261231_cardapio_subcategoria', '20270101_pedidos', '20270102_cardapio_fotos', '20270103_pedidos_reserva', '20270104_cardapio_promocional']) await db.exec(ler(`migrations/${m}.sql`));
 
 const LOJA = id(1), OUTRA = id(2);
 await db.query(`INSERT INTO companies VALUES ($1,'Padrão','',  '2025-01-01'), ($2,'Outra','', '2026-01-01')`, [LOJA, OUTRA]);
@@ -114,6 +114,20 @@ await teste('produto sem preço fica fora; preço vem da loja certa', async () =
   assert.equal(achar(b, dois).preco, 8.5);
   assert.equal(achar(b, semNaOutra), undefined);
 });
+await teste('preço promocional: por loja, só quando menor que o normal', async () => {
+  const p = await produto({ price: 12 }, { 11: 9, 21: 9 }, 10);
+  const mudar = (v, loja = LOJA) => db.query('UPDATE cardapio_produtos SET preco_promocional = $1 WHERE product_id = $2 AND company_id = $3', [v, p.id, loja]);
+  const ver = async loja => { const i = achar(await cardapio(loja), p); return [i.preco, i.preco_de]; };
+  assert.deepEqual(await ver(), [12, null]);
+  await mudar(9.9);
+  assert.deepEqual([await ver(), await ver(OUTRA)], [[9.9, 12], [10, null]]);
+  const naTela = (await db.query('SELECT cardapio_lista($1) r', [LOJA])).rows[0].r.find(i => i.id === p.id);
+  assert.deepEqual([naTela.preco, naTela.preco_promocional], [12, 9.9]);
+  for (const v of [12, 15]) { await mudar(v); assert.deepEqual(await ver(), [12, null]); }
+  await assert.rejects(mudar(0), /check/);
+  await mudar(null);
+  assert.deepEqual(await ver(), [12, null]);
+});
 await teste('SKU repetido ou vazio vira código próprio e único', async () => {
   const a = await produto({ sku: 'DUP' }, { 11: 9 });
   const b = await produto({ sku: ' DUP ' }, { 11: 9 });
@@ -139,7 +153,7 @@ await teste('só os campos previstos, foto só https e categoria padrão', async
   const http = await produto({ image: 'http://x.test/a.png', category: null }, { 11: 9 });
   const local = await produto({ image: '/icons/a.png' }, { 11: 9 });
   const lista = await cardapio();
-  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['caracteristicas', 'categoria', 'codigo', 'detalhe', 'disponivel', 'especificacoes', 'foto', 'fotos', 'marca', 'nome', 'preco', 'subcategoria']);
+  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['caracteristicas', 'categoria', 'codigo', 'detalhe', 'disponivel', 'especificacoes', 'foto', 'fotos', 'marca', 'nome', 'preco', 'preco_de', 'subcategoria']);
   assert.equal(achar(lista, https).foto, 'https://x.test/a.png');
   assert.equal(achar(lista, https).detalhe, 'Vidro');
   assert.equal(achar(lista, http).foto, null);

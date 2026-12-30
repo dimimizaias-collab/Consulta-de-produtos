@@ -23,7 +23,7 @@ await db.exec(`
     count int DEFAULT 0, price_received_date date, cost_received_date date, updated_at timestamptz, UNIQUE (product_id, company_id));
 `);
 for (const f of ['20260617_estoque', '20260703_estoque_planta', '20261128_estoque_por_loja', '20261229_cardapio_publico', '20261230_cardapio_cadastro',
-  '20261231_cardapio_subcategoria', '20270101_pedidos', '20270101_pedidos', '20270102_cardapio_fotos', '20270103_pedidos_reserva', '20270103_pedidos_reserva']) await db.exec(ler(f + '.sql'));
+  '20261231_cardapio_subcategoria', '20270101_pedidos', '20270101_pedidos', '20270102_cardapio_fotos', '20270103_pedidos_reserva', '20270103_pedidos_reserva', '20270104_cardapio_promocional', '20270104_cardapio_promocional']) await db.exec(ler(f + '.sql'));
 
 const LOJA = id(1), OUTRA = id(2);
 const [ADMIN, GERENTE, CAIXA, INATIVO, SEMREG] = [901, 902, 903, 904, 905].map(id);
@@ -64,6 +64,14 @@ await teste('cria com preço do banco, guarda cópia dos itens e não mexe no es
   assert.deepEqual((await ver(d.token))[0].itens[0], { nome: 'Copo', preco: 7.9, quantidade: 2 });
   await db.exec(`UPDATE products SET name = 'Copo' WHERE id = '${id(51)}'; UPDATE product_company_stock SET price = 7.9 WHERE product_id = '${id(51)}'`);
   assert.deepEqual(await caixas(), antes);
+});
+await teste('em promoção cobra o promocional e recusa o preço normal', async () => {
+  const promo = v => db.query('UPDATE cardapio_produtos SET preco_promocional = $1 WHERE product_id = $2', [v, id(51)]);
+  await promo(5.5);
+  assert.equal((await criar(dados())).erro, 'mudou');
+  const { pedido } = await criar(dados({ itens: [{ codigo: 'S1', quantidade: 2, preco: 5.5 }] }));
+  assert.deepEqual([pedido.total, pedido.itens[0].preco], [11, 5.5]);
+  await promo(null);
 });
 await teste('repetir o envio não duplica', async () => {
   const d = dados(), a = await criar(d), b = await criar(d);

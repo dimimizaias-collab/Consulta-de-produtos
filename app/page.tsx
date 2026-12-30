@@ -27,7 +27,7 @@ import { FotosExtras, enviarFoto, lerFotos } from '@/components/inventory/FotosE
 import { LabelPrintModal, TEMPLATE_LABELS, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
 // Pedidos de Compra — DESATIVADO da navegação (ver components/Sidebar.tsx). Import e componente mantidos para reativação futura.
 import { EcommercePage, type ItemCatalogo } from '@/components/ecommerce/EcommercePage';
-import { CardapioCampos, colunasCardapio, type EdicaoCardapio } from '@/components/ecommerce/CardapioCampos';
+import { CardapioCampos, colunasCardapio, erroPromocional, type EdicaoCardapio } from '@/components/ecommerce/CardapioCampos';
 import { PurchaseOrderManager } from '@/components/orders/PurchaseOrderManager';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { FinanceManager } from '@/components/finance/FinanceManager';
@@ -3628,7 +3628,9 @@ export default function Page() {
         if (!formKey || formFieldChanged(formKey)) productPatch[col] = val;
       }
 
-      // Confere antes de gravar qualquer coisa: especificação pela metade lança erro aqui.
+      // Confere antes de gravar qualquer coisa: promocional inválido ou especificação pela metade lança erro aqui.
+      const erroPromo = erroPromocional(editCardapio?.precoPromocional, editPrice);
+      if (erroPromo) throw new Error(erroPromo);
       const cardapioNovo = editCardapio ? colunasCardapio(editCardapio) : null;
 
       if (Object.keys(productPatch).length > 0) {
@@ -7989,6 +7991,7 @@ export default function Page() {
     openEditModal(product);
     const edicao: EdicaoCardapio = {
       companyId, quantidade: item.quantidade, publicar: item.publicar, especificacoes: item.especificacoes,
+      precoPromocional: item.preco_promocional,
     };
     editCardapioBaseRef.current = edicao;
     setEditCardapio(edicao);
@@ -9163,7 +9166,7 @@ export default function Page() {
                       )}
                     </div>
                   </div>
-                  {editCardapio && <CardapioCampos valor={editCardapio} onChange={setEditCardapio} />}
+                  {editCardapio && <CardapioCampos valor={editCardapio} precoVenda={Number(editingProduct.price) || 0} onChange={setEditCardapio} />}
                   </div>
                 </div>
                   );
@@ -9697,7 +9700,7 @@ export default function Page() {
                     </div>
                   </div>
                 </div>
-                {editCardapio && <CardapioCampos valor={editCardapio} onChange={setEditCardapio} />}
+                {editCardapio && <CardapioCampos valor={editCardapio} precoVenda={Number(editingProduct.price) || 0} onChange={setEditCardapio} />}
                 </>
                   );
                 })()}

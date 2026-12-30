@@ -7,12 +7,12 @@ const raiz = new URL('./site/', import.meta.url);
 const { CONFIG } = await import(new URL('config.js', raiz));
 const TIPOS = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript', png: 'image/png', svg: 'image/svg+xml', woff2: 'font/woff2' };
 const csp = readFileSync(new URL('./nginx.conf', import.meta.url), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('connect-src', "connect-src 'self'");
-const p = (codigo, nome, categoria, preco, disponivel, extra = {}) => ({ codigo, nome, categoria, preco, disponivel, subcategoria: null, detalhe: null, foto: null, caracteristicas: [], especificacoes: [], ...extra });
+const p = (codigo, nome, categoria, preco, disponivel, extra = {}) => ({ codigo, nome, categoria, preco, disponivel, subcategoria: null, detalhe: null, foto: null, caracteristicas: [], especificacoes: [], preco_de: null, ...extra });
 const EXEMPLO = [
   p('EX-1', 'Porta-frios 3 litros com tampa', 'Cozinha', 14.5, 6, { subcategoria: 'Potes e porta-frios', caracteristicas: ['Vai à geladeira', 'Empilhável'], marca: 'Rainha', detalhe: 'Polipropileno', especificacoes: [{ nome: 'Capacidade', valor: '3000 ml' }] }),
-  p('EX-2', 'COPO AMERICANO 190ML', 'Cozinha', 1.99, 10, { subcategoria: 'Copos', fotos: ['icone-180.png', 'logo.svg', 'nao-existe.png', 'icone-32.png'].map(f => `https://cardapio.universodoumr199.cloud/${f}`) }), p('EX-3', 'Escorredor de arroz', 'Cozinha', 8.9, 2),
+  p('EX-2', 'COPO AMERICANO 190ML', 'Cozinha', 1.99, 10, { preco_de: 2.99, subcategoria: 'Copos', fotos: ['icone-180.png', 'logo.svg', 'nao-existe.png', 'icone-32.png'].map(f => `https://cardapio.universodoumr199.cloud/${f}`) }), p('EX-3', 'Escorredor de arroz', 'Cozinha', 8.9, 2),
   p('EX-8', 'Copo long drink 300 ml', 'Cozinha', 3.5, 10, { subcategoria: 'Copos' }), p('EX-9', 'Assadeira retangular', 'Cozinha', 19.9, 4, { subcategoria: 'Assadeiras e formas' }),
-  p('EX-4', 'Balde 8 litros', 'Limpeza', 11.9, 10), p('EX-5', 'Vassoura de cerdas macias com cabo de madeira 1,20 m', 'Limpeza', 15.9, 7),
+  p('EX-4', 'Balde 8 litros', 'Limpeza', 11.9, 10, { preco_de: 15.9 }), p('EX-5', 'Vassoura de cerdas macias com cabo de madeira 1,20 m', 'Limpeza', 15.9, 7),
   p('EX-6', 'Caderno brochura 96 folhas', 'Papelaria', 6.5, 10), p('EX-7', 'Pregador de roupa, 12 unidades', 'Geral', 3.99, 1),
 ];
 

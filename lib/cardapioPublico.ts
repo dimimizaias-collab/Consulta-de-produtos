@@ -9,7 +9,10 @@ export interface CardapioItem {
   detalhe: string | null;
   categoria: string;
   subcategoria: string | null;
+  /** O que o cliente paga: o promocional, se houver. */
   preco: number;
+  /** Preço normal, riscado no site; null fora de promoção. */
+  preco_de: number | null;
   foto: string | null;
   /** Todas, com a principal primeiro. */
   fotos: string[];

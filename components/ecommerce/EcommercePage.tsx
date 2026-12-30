@@ -28,6 +28,8 @@ export interface ItemCatalogo {
   caracteristicas: string[];
   especificacoes: Especificacao[];
   preco: number | null;
+  /** Ausente até rodar 20270104_cardapio_promocional.sql. */
+  preco_promocional?: number | null;
   /** Saldo das caixas. */
   quantidade: number;
   /** Em pedidos abertos. Ausente até rodar 20270103_pedidos_reserva.sql. */
@@ -40,6 +42,9 @@ const MARGEM = 2;
 
 export const fmtPreco = (v: number | null) =>
   v && v > 0 ? Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : 'sem preço';
+
+/** O promocional só vale abaixo do preço de venda (mesma regra de cardapio_publico). */
+const emPromocao = (i: ItemCatalogo) => !!i.preco_promocional && Number(i.preco_promocional) < Number(i.preco);
 
 /** Por que um produto ativo não aparece ao cliente. */
 const pendencia = (i: ItemCatalogo): string | null =>
@@ -88,7 +93,9 @@ const Linha = memo(function Linha({ item, onPublicar, onEditar }: {
         {erro && <p className="text-[11px] font-bold text-[#D81E1E]">{erro}</p>}
       </div>
       <div className="shrink-0 text-right whitespace-nowrap text-[12px] font-bold text-on-surface tabular-nums">
-        <p>{fmtPreco(item.preco)}</p>
+        {emPromocao(item)
+          ? <p title="Preço promocional no catálogo"><s className="mr-1.5 text-[11px] font-semibold text-on-surface/50">{fmtPreco(item.preco)}</s><span className="text-[#D81E1E]">{fmtPreco(item.preco_promocional!)}</span></p>
+          : <p>{fmtPreco(item.preco)}</p>}
         <p className={aviso ? 'text-[#92400E] dark:text-[#FCD34D]' : 'text-on-surface/45'} title={aviso ? 'Ativo, mas não aparece ao cliente' : undefined}>
           {aviso === 'saldo baixo' ? `saldo baixo: ${item.quantidade}` : `${item.quantidade} un.`}
         </p>
