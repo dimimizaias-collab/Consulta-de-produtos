@@ -5,7 +5,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 const raiz = new URL('./site/', import.meta.url);
 const { CONFIG } = await import(new URL('config.js', raiz));
-const TIPOS = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript', png: 'image/png', woff2: 'font/woff2' };
+const TIPOS = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript', png: 'image/png', svg: 'image/svg+xml', woff2: 'font/woff2' };
 const csp = readFileSync(new URL('./nginx.conf', import.meta.url), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('connect-src', "connect-src 'self'");
 const p = (codigo, nome, categoria, preco, disponivel, extra = {}) => ({ codigo, nome, categoria, preco, disponivel, subcategoria: null, detalhe: null, foto: null, caracteristicas: [], especificacoes: [], ...extra });
 const EXEMPLO = [

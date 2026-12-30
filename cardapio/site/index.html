@@ -32,7 +32,14 @@
     <div id="lista"><p class="estado">Carregando os produtos…</p></div>
   </main>
 
-  <footer class="rodape"><p id="endereco"></p></footer>
+  <footer class="rodape">
+    <div>
+      <section><h2>Horário</h2><div id="horario"></div></section>
+      <section><h2>Entrega e retirada</h2><p id="regras"></p></section>
+      <section><h2>Pagamento</h2><p>Pix ou cartão por link de pagamento da Rede, enviado pelo WhatsApp.</p></section>
+      <section><h2>Fale com a loja</h2><p>WhatsApp <a id="fone" target="_blank" rel="noopener noreferrer"></a></p><p id="endereco"></p><p><a id="mapa" target="_blank" rel="noopener noreferrer">Ver no mapa</a></p></section>
+    </div>
+  </footer>
 
   <button id="abrir-pedido" class="barra" type="button" hidden>
     <span id="barra-itens"></span><strong id="barra-total"></strong><span class="barra-acao">Ver pedido</span>

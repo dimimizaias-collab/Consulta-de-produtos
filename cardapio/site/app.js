@@ -280,7 +280,12 @@ async function buscar() {
 }
 
 $('busca').addEventListener('input', desenharLista);
-$('endereco').textContent = CONFIG.endereco;
+$('horario').replaceChildren(...CONFIG.horario.map(t => el('p', { textContent: t })));
+$('regras').textContent = `Entregamos em até ${CONFIG.entregaKm} km da loja, com pedido mínimo de ${reais(CONFIG.minimoEntrega)}. O custo da entrega é pago por você, e a loja informa o valor pelo WhatsApp. Para retirar na loja não há pedido mínimo.`;
+$('fone').textContent = CONFIG.whatsapp.replace(/^55(\d{2})(\d{5})(\d{4})$/, '($1) $2-$3');
+$('fone').href = `https://wa.me/${CONFIG.whatsapp}`;
+$('endereco').textContent = `${CONFIG.endereco}, CEP ${CONFIG.cep}`;
+$('mapa').href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent($('endereco').textContent)}`;
 $('opcao-loja').textContent = CONFIG.endereco;
 $('opcao-casa').textContent = `Entrega paga por você, valor a combinar. Pedido mínimo de ${reais(CONFIG.minimoEntrega)}.`;
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - atualizadoEm > ATUALIZAR_MS) carregar(); });

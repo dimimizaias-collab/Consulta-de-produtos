@@ -12,7 +12,7 @@
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 170px; }
-body { font: 500 1rem/1.45 Manrope, Arial, sans-serif; color: var(--texto); background: #fff; min-height: 100dvh; padding-bottom: 96px; }
+body { font: 500 1rem/1.45 Manrope, Arial, sans-serif; color: var(--texto); background: #fff; min-height: 100dvh; display: flex; flex-direction: column; }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--vermelho); outline-offset: 2px; }
@@ -32,7 +32,7 @@ button { cursor: pointer; }
 .filtros #subcategorias button { font-size: .9375rem; font-weight: 600; }
 .filtros #subcategorias button[aria-pressed='true'] { background: #fff; color: var(--vermelho-escuro); font-weight: 800; }
 
-main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+main { flex: 1; width: 100%; max-width: 1100px; margin: 0 auto; padding: 0 16px; }
 .estado { padding: 64px 0; text-align: center; color: var(--texto-leve); }
 .estado button { margin-top: 16px; }
 .aviso { margin-top: 16px; padding: 12px 14px; border-radius: 6px; background: var(--amarelo-claro); font-weight: 600; }
@@ -68,7 +68,12 @@ section h2 + h3 { margin-top: 0; }
 .barra strong { font-weight: 800; }
 .barra-acao { margin-left: auto; font-weight: 800; }
 
-.rodape { margin-top: 48px; padding: 0 16px; text-align: center; color: var(--texto-leve); font-size: .875rem; }
+.rodape { margin-top: 48px; padding: 32px 16px calc(32px + env(safe-area-inset-bottom)); background: var(--amarelo) url(estampa.svg); }
+/* Espaço para a barra do pedido não cobrir o fim do rodapé. */
+.rodape:has(+ .barra:not([hidden])) { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+.rodape > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 24px; max-width: 1068px; margin: 0 auto; }
+.rodape h2 { margin: 0 0 6px; font-size: 1.125rem; }
+.rodape a { display: inline-block; padding: 4px 0; font-weight: 800; color: inherit; }
 
 /* Altura fixa no celular: com altura automática, o Safari encolhe o .corpo até sumir. */
 dialog { width: min(560px, 100%); max-width: none; height: 92vh; height: 92dvh; max-height: none; margin: auto auto 0; padding: 0; border: 0; border-radius: 12px 12px 0 0; background: #fff; color: inherit; overflow: hidden; }
