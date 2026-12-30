@@ -20,8 +20,6 @@ export interface ItemCatalogo {
   sku: string | null;
   ean: string | null;
   foto: string | null;
-  /** Nome só do cardápio; null = vale o nome do cadastro. */
-  nome: string | null;
   marca: string | null;
   categoria: string | null;
   /** Ausente até rodar 20261231_cardapio_subcategoria.sql. */
@@ -51,7 +49,7 @@ const Linha = memo(function Linha({ item, onPublicar, onEditar }: {
 }) {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  const nome = item.nome ?? item.nome_cadastro;
+  const nome = item.nome_cadastro;
   const aviso = pendencia(item);
   const detalhes = item.caracteristicas.length + item.especificacoes.length;
 
@@ -198,7 +196,7 @@ function Catalogo({ companyId, companyName, onEditar, versao }: {
     return itens.filter(i =>
       (filtro === 'todos' || (filtro === 'pendentes' ? !!pendencia(i) : i.publicar === (filtro === 'ativos')))
       && (!categoria || i.categoria === categoria)
-      && (!q || [i.nome, i.nome_cadastro, i.marca, i.categoria, i.subcategoria, i.sku, i.ean].some(v => v?.toLowerCase().includes(q))));
+      && (!q || [i.nome_cadastro, i.marca, i.categoria, i.subcategoria, i.sku, i.ean].some(v => v?.toLowerCase().includes(q))));
   }, [itens, busca, filtro, categoria]);
 
   if (erro) {

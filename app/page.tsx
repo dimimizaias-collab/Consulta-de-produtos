@@ -23,6 +23,7 @@ import { LogisticsCenter, ReviewNote, getNoteStatus, STATUS_META, StatusIcon, Pe
 import { ReceivedDateField } from '@/components/requests/ReceivedDateField';
 import { DiscrepancyModal, discrepancyHistory } from '@/components/requests/DiscrepancyForm';
 import { QuickEditItemModal, observationReasonLabel } from '@/components/requests/QuickEditItemModal';
+import { FotosExtras, enviarFoto, lerFotos } from '@/components/inventory/FotosExtras';
 import { LabelPrintModal, TEMPLATE_LABELS, type QueueEntry, type LabelTemplate } from '@/components/inventory/LabelPrintModal';
 // Pedidos de Compra — DESATIVADO da navegação (ver components/Sidebar.tsx). Import e componente mantidos para reativação futura.
 import { EcommercePage, type ItemCatalogo } from '@/components/ecommerce/EcommercePage';
@@ -120,6 +121,7 @@ const EDIT_REMOTE_FIELDS: { key: string; label: string; kind?: 'money' | 'num' |
   { key: 'ean', label: 'EAN' },
   { key: 'ncm', label: 'NCM' },
   { key: 'image', label: 'Imagem', kind: 'image' },
+  { key: 'fotos', label: 'Mais fotos', kind: 'image' },
   { key: 'status', label: 'Status' },
   { key: 'location', label: 'Localização' },
   { key: 'category', label: 'Categoria' },
@@ -144,6 +146,7 @@ const editFormValuesFromRow = (row: any): Record<string, any> => ({
   ean: row.ean || '',
   ncm: row.ncm ?? null,
   image: row.image ?? null,
+  fotos: row.fotos ?? null,
   status: row.status ?? '',
   location: row.location ?? '',
   category: row.category || 'Geral',
@@ -162,6 +165,7 @@ const editFormValuesFromForm = (p: any): Record<string, any> => ({
   ean: p.ean || '',
   ncm: p.ncm ?? null,
   image: p.image ?? null,
+  fotos: p.fotos ?? null,
   status: p.status ?? '',
   location: p.location ?? '',
   category: p.category || 'Geral',
@@ -187,7 +191,7 @@ const sameEditValue = (a: any, b: any) => {
 const sameMoney = (a: any, b: any) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005;
 // Coluna de products → campo do formulário de onde ela sai (para gravar só o que mudou).
 const PRODUCT_COLUMN_FORM_KEY: Record<string, string> = {
-  sku: 'sku', internal_code: 'sku', name: 'name', image: 'image', status: 'status', location: 'location',
+  sku: 'sku', internal_code: 'sku', name: 'name', image: 'image', fotos: 'fotos', status: 'status', location: 'location',
   ean: 'ean', ncm: 'ncm', category: 'category', subcategory: 'subcategory', brand: 'manufacturerId',
   manufacturer_id: 'manufacturerId', composicao: 'composicao', caracteristicas: 'caracteristicas', min_stock: 'minStock',
   count: 'count', is_low: 'count', price: 'price',
@@ -216,9 +220,12 @@ const isLargeStockDrop = (previousCount: number, delta: number) => {
 };
 
 function ProductImage({ src, alt, className }: { src: string, alt: string, className?: string }) {
-  const [error, setError] = useState(false);
+  // O otimizador do Next recusa sites fora do next.config: na primeira falha tenta o link direto. Vale por link, então trocar a foto recomeça.
+  const [falha, setFalha] = useState({ src: '', vezes: 0 });
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const directSrc = useMemo(() => getDirectImageUrl(src), [src]);
+  const vezes = falha.src === directSrc ? falha.vezes : 0;
+  const error = vezes > 1;
   const canZoom = !!directSrc && !error;
 
   return (
@@ -229,14 +236,14 @@ function ProductImage({ src, alt, className }: { src: string, alt: string, class
       >
         {directSrc && !error ? (
           <Image
-            key={directSrc}
+            key={`${directSrc}#${vezes}`}
             className="object-cover"
             alt={alt}
             src={directSrc}
             fill
             referrerPolicy="no-referrer"
-            unoptimized={directSrc.includes('googleusercontent.com')}
-            onError={() => setError(true)}
+            unoptimized={vezes > 0 || directSrc.includes('googleusercontent.com')}
+            onError={() => setFalha({ src: directSrc, vezes: vezes + 1 })}
           />
         ) : (
           <div className="flex flex-col items-center justify-center text-slate-300">
@@ -1306,6 +1313,7 @@ export default function Page() {
     sku: '',
     name: '',
     image: '',
+    fotos: '',
     status: 'Estoque',
     count: 0,
     price: 0,
@@ -1465,28 +1473,12 @@ export default function Page() {
     }
 
     setUploading(true);
-    const formData = new FormData();
-    formData.append('file', file);
-
     try {
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const errorMessage = errorData.details ? `${errorData.error}: ${errorData.details}` : (errorData.error || 'Falha no upload');
-        throw new Error(errorMessage);
-      }
-
-      const data = await response.json();
-      console.log('Upload bem-sucedido:', data.url);
-      
+      const url = await enviarFoto(file);
       if (isEdit) {
-        setEditingProduct((prev: any) => ({ ...prev, image: data.url }));
+        setEditingProduct((prev: any) => ({ ...prev, image: url }));
       } else {
-        setNewProduct((prev: any) => ({ ...prev, image: data.url }));
+        setNewProduct((prev: any) => ({ ...prev, image: url }));
       }
       setNotification({ type: 'success', message: 'Imagem carregada com sucesso!' });
     } catch (err: any) {
@@ -3470,6 +3462,7 @@ export default function Page() {
         manufacturer_id: newProduct.manufacturerId,
         composicao: newProduct.composicao?.trim() || null,
         // Só vai quando preenchido: sem o SQL 20261230 a coluna não existe e o cadastro falharia.
+        ...(lerFotos(newProduct.fotos).length ? { fotos: lerFotos(newProduct.fotos).join('\n') } : {}),
         ...(limparLinhas(newProduct.caracteristicas) ? { caracteristicas: limparLinhas(newProduct.caracteristicas) } : {}),
         min_stock: newProduct.minStock,
         internal_code: newProduct.sku,
@@ -3522,6 +3515,7 @@ export default function Page() {
         sku: '',
         name: '',
         image: '',
+        fotos: '',
         status: 'Estoque',
         count: 0,
         price: 0,
@@ -3601,6 +3595,7 @@ export default function Page() {
         sku: editingProduct.sku,
         name: editingProduct.name,
         image: editingProduct.image,
+        fotos: lerFotos(editingProduct.fotos).join('\n') || null,
         status: editingProduct.status,
         // count/price em `products` só espelham a empresa padrão — grade, etiquetas e
         // exportações continuam lendo esses campos direto sem saber de Empresa.
@@ -3634,7 +3629,7 @@ export default function Page() {
       }
 
       // Confere antes de gravar qualquer coisa: especificação pela metade lança erro aqui.
-      const cardapioNovo = editCardapio ? colunasCardapio(editCardapio, editingProduct.name || '') : null;
+      const cardapioNovo = editCardapio ? colunasCardapio(editCardapio) : null;
 
       if (Object.keys(productPatch).length > 0) {
         const { error } = await supabase
@@ -3680,7 +3675,7 @@ export default function Page() {
       // O cardápio por último: o produto só fica ativo depois que preço e cadastro foram gravados.
       if (editCardapio && cardapioNovo) {
         const base = editCardapioBaseRef.current;
-        if (!base || JSON.stringify(cardapioNovo) !== JSON.stringify(colunasCardapio(base, String(editBase?.name ?? '')))) {
+        if (!base || JSON.stringify(cardapioNovo) !== JSON.stringify(colunasCardapio(base))) {
           // .select() confirma a gravação: sem permissão, o banco pode não devolver erro.
           const { data, error } = await supabase.from('cardapio_produtos')
             .upsert({ company_id: editCardapio.companyId, product_id: editingProduct.id, ...cardapioNovo, updated_at: new Date().toISOString() }, { onConflict: 'company_id,product_id' })
@@ -7993,7 +7988,7 @@ export default function Page() {
     }
     openEditModal(product);
     const edicao: EdicaoCardapio = {
-      companyId, quantidade: item.quantidade, publicar: item.publicar, nome: item.nome ?? '', especificacoes: item.especificacoes,
+      companyId, quantidade: item.quantidade, publicar: item.publicar, especificacoes: item.especificacoes,
     };
     editCardapioBaseRef.current = edicao;
     setEditCardapio(edicao);
@@ -8787,6 +8782,9 @@ export default function Page() {
                       />
                     </div>
                   )}
+                  <div className="px-4 pt-3 empty:hidden">
+                    <FotosExtras fotos={editingProduct.fotos} enviando={uploading} setEnviando={setUploading} editavel={editing} mudar={f => setEditingProduct((p: any) => ({ ...p, ...f({ image: p.image, fotos: p.fotos }) }))} />
+                  </div>
 
                   <div className="px-4 pt-5 space-y-5">
                   <div>
@@ -9165,7 +9163,7 @@ export default function Page() {
                       )}
                     </div>
                   </div>
-                  {editCardapio && <CardapioCampos valor={editCardapio} nomeCadastro={editingProduct.name || ''} onChange={setEditCardapio} />}
+                  {editCardapio && <CardapioCampos valor={editCardapio} onChange={setEditCardapio} />}
                   </div>
                 </div>
                   );
@@ -9292,7 +9290,7 @@ export default function Page() {
                     <button
                       type="submit"
                       form="editProductForm"
-                      disabled={!isEditingProductFields || editStatus === 'loading' || editStatus === 'success'}
+                      disabled={uploading || !isEditingProductFields || editStatus === 'loading' || editStatus === 'success'}
                       className="flex-1 bg-primary text-white font-extrabold text-[12.5px] uppercase tracking-wide py-3.5 rounded-2xl shadow-lg shadow-primary/30 disabled:opacity-45 transition-opacity"
                     >
                       {editStatus === 'loading' ? 'Salvando...' : editStatus === 'success' ? 'Sucesso!' : 'Salvar Alterações'}
@@ -9611,6 +9609,9 @@ export default function Page() {
                       />
                     </div>
                   </div>
+                  <div className="px-2.5 pb-2.5">
+                    <FotosExtras fotos={editingProduct.fotos} enviando={uploading} setEnviando={setUploading} mudar={f => setEditingProduct((p: any) => ({ ...p, ...f({ image: p.image, fotos: p.fotos }) }))} />
+                  </div>
                 </div>
 
                 {/* Estoque & Preço — uma linha só, na parte inferior */}
@@ -9696,7 +9697,7 @@ export default function Page() {
                     </div>
                   </div>
                 </div>
-                {editCardapio && <CardapioCampos valor={editCardapio} nomeCadastro={editingProduct.name || ''} onChange={setEditCardapio} />}
+                {editCardapio && <CardapioCampos valor={editCardapio} onChange={setEditCardapio} />}
                 </>
                   );
                 })()}
@@ -9824,7 +9825,7 @@ export default function Page() {
                   {editProductTab === 'dados' && (
                     <button
                       type="submit"
-                      disabled={editStatus === 'loading' || editStatus === 'success'}
+                      disabled={uploading || editStatus === 'loading' || editStatus === 'success'}
                       className={cn(
                         'h-9 px-[18px] min-w-[180px] inline-flex items-center justify-center gap-2 text-[12px] font-extrabold uppercase tracking-[0.04em] text-white active:scale-[0.97] transition-all disabled:cursor-default',
                         editStatus === 'success' ? 'bg-emerald-700' : 'bg-[#D81E1E] hover:bg-[#B91818] disabled:opacity-60'
@@ -10501,6 +10502,7 @@ export default function Page() {
                       className={inputCls}
                       placeholder="https://... (URL da imagem)"
                     />
+                    <div className="pt-3"><FotosExtras fotos={newProduct.fotos} enviando={uploading} setEnviando={setUploading} mudar={f => setNewProduct((p: any) => ({ ...p, ...f({ image: p.image, fotos: p.fotos }) }))} /></div>
                   </div>
 
                   <div className="px-4 pt-5 space-y-5">
@@ -10728,7 +10730,7 @@ export default function Page() {
                 <button
                   type="submit"
                   form="addProductForm"
-                  disabled={adding || addStatus === 'success'}
+                  disabled={uploading || adding || addStatus === 'success'}
                   className="w-full flex items-center justify-center gap-2 bg-primary text-white font-extrabold text-[12.5px] uppercase tracking-wide py-3.5 rounded-2xl shadow-lg shadow-primary/30 disabled:opacity-50 active:scale-[0.98] transition-[opacity,transform]"
                 >
                   {adding ? 'Adicionando...' : addStatus === 'success' ? 'Sucesso!' : (<><Plus size={15} />Adicionar Produto</>)}
@@ -10980,6 +10982,9 @@ export default function Page() {
                         />
                       </div>
                     </div>
+                    <div className="px-2.5 pb-2.5">
+                      <FotosExtras fotos={newProduct.fotos} enviando={uploading} setEnviando={setUploading} mudar={f => setNewProduct((p: any) => ({ ...p, ...f({ image: p.image, fotos: p.fotos }) }))} />
+                    </div>
                   </div>
 
                   {/* Estoque & Preço — uma linha só, na parte inferior */}
@@ -11055,7 +11060,7 @@ export default function Page() {
                   </button>
                   <button
                     type="submit"
-                    disabled={adding || addStatus === 'success'}
+                    disabled={uploading || adding || addStatus === 'success'}
                     className="h-9 px-[18px] min-w-[180px] inline-flex items-center justify-center gap-2 bg-[#D81E1E] hover:bg-[#B91818] text-white text-[12px] font-extrabold uppercase tracking-[0.04em] active:scale-[0.97] transition-all disabled:opacity-50"
                   >
                     <Save size={14} />

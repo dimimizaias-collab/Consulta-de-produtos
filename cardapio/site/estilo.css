@@ -95,6 +95,13 @@ dialog::backdrop { background: rgb(43 26 18 / .6); }
 #produto .foto { max-width: 320px; margin: 0 auto 30px; }
 #produto .foto.vazia { max-width: none; aspect-ratio: 5 / 2; }
 #produto .etiqueta { font-size: 1.5rem; }
+.trilho { display: flex; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: inherit; }
+.trilho::-webkit-scrollbar { display: none; }
+.trilho img { flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+.miniaturas { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.miniaturas button { width: 52px; height: 52px; padding: 0; border: 2px solid var(--linha); border-radius: 6px; background: #fff; overflow: hidden; }
+.miniaturas button[aria-pressed='true'] { border-color: var(--vermelho); }
+.miniaturas img { display: block; width: 100%; height: 100%; object-fit: contain; }
 html:has(dialog[open]) { overflow: hidden; }
 #produto .corpo > * + * { margin-top: 14px; }
 #produto ul { padding-left: 20px; }

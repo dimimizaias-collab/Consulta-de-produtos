@@ -5,12 +5,16 @@ const bruto = (codigo, preco, disponivel = 5, x = {}) => ({ codigo, nome: ` ${co
 const lista = P.lerProdutos({ produtos: [bruto('A', 7.9), bruto('B', 0.1, 10), bruto('C', 14.35, 3, { foto: 'javascript:x', especificacoes: [{ nome: 'Cor' }, { nome: 'Cor', valor: 'Azul' }] }),
   bruto('D', 0), bruto('E', 5, 0), null, { codigo: 'F' }] });
 assert.deepEqual(lista.map(p => p.codigo), ['A', 'B', 'C']);
-assert.equal(lista[0].nome, 'A nome');
-assert.equal(lista[2].foto, null);
+assert.equal(lista[0].nome, 'A Nome');
+assert.equal(lista[2].fotos.length, 0);
 assert.deepEqual([P.lerProdutos({ produtos: [bruto('G', 1, 5, { marca: ' Rainha ', detalhe: 'Vidro' })] })[0]].map(p => [p.marca, p.composicao]), [['Rainha', 'Vidro']]);
 assert.equal(lista[0].marca, '');
 assert.deepEqual(lista[2].especificacoes, [{ nome: 'Cor', valor: 'Azul' }]);
 assert.throws(() => P.lerProdutos({ erro: 'x' }));
+assert.deepEqual(['PANELA DE PRESSÃO 4,5L', '  óleo  de coco 500ML', 'POTE C/TAMPA', 'GUARDA-CHUVA', "COPO D'ÁGUA", 'LÂMPADA led 9W (BRANCA)'].map(P.titulo),
+  ['Panela De Pressão 4,5L', 'Óleo De Coco 500ML', 'Pote C/Tampa', 'Guarda-chuva', "Copo D'água", 'Lâmpada LED 9W (Branca)']);
+assert.deepEqual([{ foto: 'https://a/1' }, { foto: 'https://a/1', fotos: ['https://a/1', 'https://a/2', 'https://a/2', 'http://a/3', null] }, { fotos: [] }]
+  .map(x => P.lerProdutos({ produtos: [bruto('F', 1, 5, x)] })[0].fotos), [['https://a/1'], ['https://a/1', 'https://a/2'], []]);
 assert.equal(lista[0].subcategoria, '');
 const subs = P.lerProdutos({ produtos: [bruto('H', 1), bruto('I', 1, 5, { subcategoria: 'Vidro' }), bruto('J', 1, 5, { subcategoria: ' Água ' }), bruto('K', 1, 5, { subcategoria: 'Vidro' })] });
 assert.deepEqual(P.agrupar(subs, 'subcategoria', '').map(([s, l]) => [s, l.map(p => p.codigo)]), [['Água', ['J']], ['Vidro', ['I', 'K']], ['', ['H']]]);
@@ -29,10 +33,10 @@ assert.deepEqual(Object.keys(P.validar({ nome: ' ' }, 100, 2000)), ['nome', 'tel
 assert.deepEqual(Object.keys(P.validar({ nome: 'A', telefone: '5511912345678', entrega: 'casa' }, 9999, 2000)), ['rua', 'bairro']);
 
 const m = P.mensagem(itens, { ...casa, complemento: 'Ap 1', observacao: 'Sem\nsacola' }, 'Av. Y, 1');
-assert.equal(m, '*Pedido pelo cardápio*\nNome: Ana\nTelefone: 11912345678\n\n2x A nome (A): R$ 15,80\n3x B nome (B): R$ 0,30\n\n*Total dos produtos: R$ 16,10*\n\n'
+assert.equal(m, '*Pedido pelo cardápio*\nNome: Ana\nTelefone: 11912345678\n\n2x A Nome (A): R$ 15,80\n3x B Nome (B): R$ 0,30\n\n*Total dos produtos: R$ 16,10*\n\n'
   + '*Receber em casa*\nEndereço: Rua X, 10, Centro\nComplemento: Ap 1\nEntrega paga por mim, valor a combinar.\n\nObservação: Sem sacola');
 assert.match(P.mensagem(itens, { nome: 'Ana', entrega: 'loja', rua: 'antiga' }, 'Av. Y, 1'), /\*Retirar na loja\*\nAv\. Y, 1$/);
-assert.equal(P.mensagemPedido({ numero: 7, tipo: 'loja', total: 15.8, itens: [{ nome: 'Copo', quantidade: 2 }] }, 'https://x/#pedido=a'),
+assert.equal(P.mensagemPedido({ numero: 7, tipo: 'loja', total: 15.8, itens: [{ nome: 'COPO', quantidade: 2 }] }, 'https://x/#pedido=a'),
   '*Pedido nº 7*\n2x Copo\n\nTotal dos produtos: R$ 15,80\nRetirar na loja\n\nAcompanhar: https://x/#pedido=a');
 assert.deepEqual([P.passos('casa')[3], P.passos('loja')[3]], ['entrega', 'pronto']);
 const hs = { abre: { 1: ['09:30', '18:00'], 5: ['09:30', '18:00'], 6: ['09:30', '17:00'] }, fechadoEm: ['2027-01-01'] };

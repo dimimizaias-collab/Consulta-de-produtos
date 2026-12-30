@@ -11,25 +11,21 @@ export interface EdicaoCardapio {
   /** Soma das caixas de estoque da loja. */
   quantidade: number;
   publicar: boolean;
-  /** Vazio = usa o nome do cadastro. */
-  nome: string;
   especificacoes: Especificacao[];
 }
 
 const SUGESTOES = ['Material', 'Cor', 'Medidas', 'Capacidade', 'Peso', 'Quantidade na embalagem'];
 
 /** Colunas de cardapio_produtos. Lança erro se uma especificação estiver pela metade. */
-export function colunasCardapio(e: EdicaoCardapio, nomeCadastro: string) {
+export function colunasCardapio(e: EdicaoCardapio) {
   const especificacoes = e.especificacoes.map(s => ({ nome: s.nome.trim(), valor: s.valor.trim() })).filter(s => s.nome || s.valor);
   if (especificacoes.some(s => !s.nome || !s.valor)) throw new Error('Preencha os dois lados de cada especificação, ou apague a linha.');
-  const nome = e.nome.trim();
-  return { publicar: e.publicar, nome: nome && nome !== nomeCadastro.trim() ? nome : null, especificacoes };
+  return { publicar: e.publicar, especificacoes };
 }
 
 /** Parte "Cardápio" da janela Editar Produto. Fica dentro do <form> dela: todo botão é type="button". */
-export function CardapioCampos({ valor, nomeCadastro, onChange }: {
+export function CardapioCampos({ valor, onChange }: {
   valor: EdicaoCardapio;
-  nomeCadastro: string;
   onChange: (valor: EdicaoCardapio) => void;
 }) {
   const specs = valor.especificacoes;
@@ -44,14 +40,11 @@ export function CardapioCampos({ valor, nomeCadastro, onChange }: {
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-2.5 items-start">
         <div className="flex flex-col gap-2.5 min-w-0">
-          <label>
-            <span className={labelCls}>Nome no cardápio (opcional)</span>
-            <input value={valor.nome} onChange={e => onChange({ ...valor, nome: e.target.value })} placeholder={nomeCadastro} className={inputCls} />
-          </label>
           <label className="flex items-center gap-2 text-[13px] font-bold text-on-surface cursor-pointer">
             <input type="checkbox" checked={valor.publicar} onChange={e => onChange({ ...valor, publicar: e.target.checked })} className="w-4 h-4 accent-[#D81E1E]" />
             Ativo no cardápio
           </label>
+          <p className="text-[12px] font-semibold text-on-surface/55">O catálogo mostra o nome do cadastro, com a primeira letra de cada palavra maiúscula.</p>
         </div>
         <div className="min-w-0">
           <span className={labelCls}>Especificações</span>

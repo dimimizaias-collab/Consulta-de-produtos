@@ -57,7 +57,7 @@ assert.deepEqual([primeira, await migrado()], Array(2).fill([['Azul\nLisa', null
 await db.exec(`DELETE FROM companies WHERE id IN ('${id(8)}','${id(9)}'); DELETE FROM products`);
 console.log('ok - migração: copia características, nome acompanha o cadastro, rodar de novo não muda nada');
 
-for (let i = 0; i < 2; i++) await db.exec(ler('migrations/20261231_cardapio_subcategoria.sql'));
+for (let i = 0; i < 2; i++) for (const m of ['20261231_cardapio_subcategoria', '20270102_cardapio_fotos']) await db.exec(ler(`migrations/${m}.sql`));
 
 const LOJA = id(1), OUTRA = id(2);
 await db.query(`INSERT INTO companies VALUES ($1,'Padrão','',  '2025-01-01'), ($2,'Outra','', '2026-01-01')`, [LOJA, OUTRA]);
@@ -138,7 +138,7 @@ await teste('só os campos previstos, foto só https e categoria padrão', async
   const http = await produto({ image: 'http://x.test/a.png', category: null }, { 11: 9 });
   const local = await produto({ image: '/icons/a.png' }, { 11: 9 });
   const lista = await cardapio();
-  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['caracteristicas', 'categoria', 'codigo', 'detalhe', 'disponivel', 'especificacoes', 'foto', 'marca', 'nome', 'preco', 'subcategoria']);
+  for (const i of lista) assert.deepEqual(Object.keys(i).sort(), ['caracteristicas', 'categoria', 'codigo', 'detalhe', 'disponivel', 'especificacoes', 'foto', 'fotos', 'marca', 'nome', 'preco', 'subcategoria']);
   assert.equal(achar(lista, https).foto, 'https://x.test/a.png');
   assert.equal(achar(lista, https).detalhe, 'Vidro');
   assert.equal(achar(lista, http).foto, null);
@@ -233,7 +233,7 @@ const foto = async (...ps) => {
   };
 };
 
-await teste('só aparece com publicar = sim; nome do cardápio, ou o do cadastro se vazio', async () => {
+await teste('só aparece com publicar = sim; nome é sempre o do cadastro', async () => {
   const nao = await produto({ publicar: false }, { 11: 9 });
   const sem = await produto({ publicar: null }, { 11: 9 });
   const sim = await produto({ name: 'NOME DO CADASTRO' }, { 11: 9 });
@@ -241,8 +241,7 @@ await teste('só aparece com publicar = sim; nome do cardápio, ou o do cadastro
   const lista = await cardapio();
   assert.equal(achar(lista, nao), undefined);
   assert.equal(achar(lista, sem), undefined);
-  assert.equal(achar(lista, sim), undefined);
-  assert.equal(lista.find(i => i.codigo === sim.sku).nome, 'Nome bonito');
+  assert.equal(achar(lista, sim).codigo, sim.sku);
   await db.query('UPDATE cardapio_produtos SET nome = NULL WHERE product_id = $1', [sim.id]);
   assert.equal(achar(await cardapio(), sim).codigo, sim.sku);
   await db.query(`INSERT INTO cardapio_produtos (company_id, product_id, nome) VALUES ($1, $2, 'x')`, [LOJA, sem.id]);
@@ -260,6 +259,18 @@ await teste('categoria e marca do cadastro; a da planilha só cobre produto sem 
   assert.deepEqual([com, geral, sem].map(p => { const i = tela.find(x => x.id === p.id); return [i.categoria, i.marca]; }),
     [['Copos', 'MARCA-X'], ['Planilha', null], [null, null]]);
 });
+await teste('fotos: principal primeiro, só https, sem repetir', async () => {
+  const casos = [[null, null, []], ['https://a/1', null, ['https://a/1']], ['https://a/1', ' https://a/2 \r\n\nhttp://a/3\nhttps://a/1\nhttps://a/4', ['https://a/1', 'https://a/2', 'https://a/4']], ['', 'https://a/5', ['https://a/5']]];
+  const ps = [];
+  for (const [image, fotos] of casos) {
+    const p = await produto({}, { 11: 9 });
+    await db.query('UPDATE products SET image = $2, fotos = $3 WHERE id = $1', [p.id, image, fotos]);
+    ps.push(p);
+  }
+  const lista = await cardapio();
+  assert.deepEqual(ps.map(p => achar(lista, p).fotos), casos.map(c => c[2]));
+});
+
 await teste('subcategoria do cadastro; vazia, "Geral" ou igual à categoria não conta', async () => {
   const casos = [['Copos', ' Vidro ', 'Vidro'], ['Copos', 'Geral', null], ['Copos', ' ', null], ['Copos', null, null], ['Copos', 'COPOS', null], [null, 'Vidro', 'Vidro']];
   const ps = [];
@@ -328,7 +339,7 @@ await teste('importação: prévia não grava; confirmar muda só o previsto; de
   assert.deepEqual(e(naoPublica), [[OUTRA, 4, 1.23, 40]]);
   const publico = await cardapio(OUTRA);
   assert.deepEqual(publico.filter(i => [com.sku, semRegistro.sku, naoPublica.sku].includes(i.codigo)).map(i => [i.nome, i.categoria, i.preco]),
-    [['Copo', 'Cozinha', 8], [semRegistro.name, 'Cozinha', 9.9]]);
+    [[com.name, 'Cozinha', 8], [semRegistro.name, 'Cozinha', 9.9]]);
 
   const de_novo = await importar(itens);
   assert.ok(de_novo.itens.every(i => !i.mudou));

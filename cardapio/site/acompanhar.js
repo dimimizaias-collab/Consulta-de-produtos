@@ -1,7 +1,7 @@
 // "Meus pedidos": envio, acompanhamento e cancelamento. O aparelho guarda só o código secreto
 // de cada pedido; o resto vem do servidor.
 import { CONFIG } from './config.js';
-import { centavos, linkWhatsapp, mensagemPedido, passos, reais, STATUS } from './pedido.js';
+import { centavos, linkWhatsapp, mensagemPedido, passos, reais, STATUS, titulo } from './pedido.js';
 import { $, el } from './dom.js';
 
 const CHAVE = 'cardapio-pedidos';
@@ -73,7 +73,7 @@ function cartao(p) {
         if (i === atual) li.setAttribute('aria-current', 'step');
         return li;
       })),
-    el('ul', { className: 'pedido-itens' }, ...p.itens.map(i => el('li', {}, el('span', { textContent: `${i.quantidade}x ${i.nome}` }), el('span', { textContent: reais(centavos(i.preco) * i.quantidade) })))),
+    el('ul', { className: 'pedido-itens' }, ...p.itens.map(i => el('li', {}, el('span', { textContent: `${i.quantidade}x ${titulo(i.nome)}` }), el('span', { textContent: reais(centavos(i.preco) * i.quantidade) })))),
     el('p', { className: 'pedido-total' }, el('span', { textContent: p.tipo === 'casa' ? 'Total, sem a entrega' : 'Total' }), el('strong', { textContent: reais(centavos(p.total)) })),
     zap, cancelar);
 }

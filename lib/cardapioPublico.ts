@@ -11,6 +11,8 @@ export interface CardapioItem {
   subcategoria: string | null;
   preco: number;
   foto: string | null;
+  /** Todas, com a principal primeiro. */
+  fotos: string[];
   disponivel: number;
   caracteristicas: string[];
   especificacoes: { nome: string; valor: string }[];

@@ -153,7 +153,7 @@ export function CatalogoImportModal({ companyId, companyName, onClose, onChanged
                 {resumo.semCaixa > 0 && <>, dos quais <b>{resumo.semCaixa}</b> sem saldo em caixas</>}.
               </p>
               <p className="text-on-surface/55">
-                Colunas usadas: {Object.values(colunas).join(' · ')}. Preço vazio ou zero não muda o preço da loja. A categoria da planilha só vale para produto sem categoria no cadastro.
+                Colunas usadas: {Object.values(colunas).join(' · ')}. Preço vazio ou zero não muda o preço da loja. O nome no catálogo é sempre o do cadastro. A categoria da planilha só vale para produto sem categoria no cadastro.
               </p>
               {previa.padrao && (
                 <p className="flex items-start gap-2 px-3 py-2 border border-[rgba(251,191,36,0.55)] bg-[#FFFBEB] dark:bg-[rgba(251,191,36,0.07)] text-[#92400E] dark:text-[#FCD34D]">
@@ -171,7 +171,7 @@ export function CatalogoImportModal({ companyId, companyName, onClose, onChanged
                       {mudam.map(i => (
                         <tr key={i.id}>
                           <td className={cn(cel, 'text-on-surface/45')}>{i.linha}</td>
-                          <td className={cel}><Troca de={i.antes.nome ?? i.nome_cadastro} para={i.depois.nome ?? ''} /></td>
+                          <td className={cel}>{i.nome_cadastro}</td>
                           <td className={cel}><Troca de={i.antes.categoria ?? '—'} para={i.depois.categoria ?? '—'} /></td>
                           <td className={cn(cel, 'whitespace-nowrap tabular-nums')}>{fmtPreco(i.antes.preco)}</td>
                           <td className={cn(cel, 'whitespace-nowrap tabular-nums', mudouPreco(i) ? 'font-black text-[#D81E1E]' : 'text-on-surface/45')}>

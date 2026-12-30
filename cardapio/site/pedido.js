@@ -7,18 +7,24 @@ export const semAcento = t => String(t ?? '').normalize('NFD').replace(/[\u0300-
 
 const linha = t => String(t ?? '').replace(/\s+/g, ' ').trim();
 
+const SIGLAS = new Set(['LED', 'PVC', 'USB', 'MDF', 'EVA', 'TNT', 'LCD', 'TV', 'UV', 'ABS']);
+/** Nome do cadastro com a primeira letra de cada palavra maiúscula. Medidas (500ML, 1,5L) e siglas ficam como estão. */
+export const titulo = t => linha(t).split(' ').map(p => (SIGLAS.has(p.toUpperCase()) ? p.toUpperCase()
+  : /\d/.test(p) ? p.replace(/^\p{L}/u, l => l.toLocaleUpperCase('pt-BR'))
+  : p.toLocaleLowerCase('pt-BR').replace(/(^|[/(+.&"])(\p{L})/gu, (_, antes, letra) => antes + letra.toLocaleUpperCase('pt-BR')))).join(' ');
+
 /** Descarta itens malformados, para um cadastro ruim não derrubar a página. */
 export function lerProdutos(resposta) {
   if (!Array.isArray(resposta?.produtos)) throw new Error('Resposta inesperada');
   return resposta.produtos.filter(p => p && p.codigo && p.nome && centavos(p.preco) > 0 && p.disponivel > 0).map(p => ({
     codigo: String(p.codigo),
-    nome: linha(p.nome),
+    nome: titulo(p.nome),
     marca: linha(p.marca),
     composicao: linha(p.detalhe),
     categoria: linha(p.categoria) || 'Geral',
     subcategoria: linha(p.subcategoria),
     preco: centavos(p.preco),
-    foto: /^https:\/\//i.test(p.foto ?? '') ? p.foto : null,
+    fotos: [...new Set(Array.isArray(p.fotos) ? p.fotos : [p.foto])].filter(f => /^https:\/\//i.test(f ?? '')),
     disponivel: Math.floor(p.disponivel),
     caracteristicas: Array.isArray(p.caracteristicas) ? p.caracteristicas.map(linha).filter(Boolean) : [],
     especificacoes: Array.isArray(p.especificacoes)
@@ -96,7 +102,7 @@ export const passos = tipo => ['novo', 'confirmado', 'separacao', tipo === 'casa
 
 /** Aviso no WhatsApp de um pedido já salvo no sistema. */
 export function mensagemPedido(p, link) {
-  return [`*Pedido nº ${p.numero}*`, ...p.itens.map(i => `${i.quantidade}x ${i.nome}`), '', `Total dos produtos: ${reais(centavos(p.total))}`,
+  return [`*Pedido nº ${p.numero}*`, ...p.itens.map(i => `${i.quantidade}x ${titulo(i.nome)}`), '', `Total dos produtos: ${reais(centavos(p.total))}`,
     p.tipo === 'casa' ? 'Receber em casa' : 'Retirar na loja', '', `Acompanhar: ${link}`].join('\n');
 }
 

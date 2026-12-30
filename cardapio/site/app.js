@@ -64,14 +64,47 @@ function seletor(p) {
 
 // ── Lista ──
 function foto(p) {
-  const caixa = el('span', { className: p.foto ? 'foto' : 'foto vazia' });
-  if (p.foto) {
-    const img = el('img', { alt: '', loading: 'lazy', decoding: 'async', src: p.foto });
+  const [src] = p.fotos;
+  const caixa = el('span', { className: src ? 'foto' : 'foto vazia' });
+  if (src) {
+    const img = el('img', { alt: '', loading: 'lazy', decoding: 'async', src });
     img.onerror = () => { img.remove(); caixa.classList.add('vazia'); };
     caixa.append(img);
   }
   caixa.append(el('span', { className: 'etiqueta', textContent: reais(p.preco) }));
   return caixa;
+}
+
+/** Na janela do produto: arrasta para o lado ou toca na miniatura. Com uma foto só, fica como na lista. */
+function galeria(p) {
+  if (p.fotos.length < 2) return foto(p);
+  const trilho = el('div', { className: 'trilho', tabIndex: 0 });
+  trilho.setAttribute('role', 'group');
+  trilho.setAttribute('aria-label', `${p.fotos.length} fotos, arraste para o lado`);
+  const miniaturas = el('div', { className: 'miniaturas' });
+  const marcar = () => {
+    const atual = Math.round(trilho.scrollLeft / (trilho.clientWidth || 1));
+    [...miniaturas.children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === atual)));
+  };
+  p.fotos.forEach((src, i) => {
+    const img = el('img', { alt: `${p.nome}, foto ${i + 1}`, decoding: 'async', src });
+    const b = el('button', { type: 'button', onclick: () => trilho.scrollTo({ left: [...trilho.children].indexOf(img) * trilho.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) },
+      el('img', { alt: '', src }));
+    b.setAttribute('aria-label', `Ver foto ${i + 1}`);
+    img.onerror = () => {
+      img.remove();
+      b.remove();
+      caixa.classList.toggle('vazia', !trilho.children.length);
+      miniaturas.hidden = trilho.children.length < 2;
+      marcar();
+    };
+    trilho.append(img);
+    miniaturas.append(b);
+  });
+  trilho.addEventListener('scroll', marcar, { passive: true });
+  marcar();
+  const caixa = el('div', { className: 'foto' }, trilho, el('span', { className: 'etiqueta', textContent: reais(p.preco) }));
+  return el('div', { className: 'galeria' }, caixa, miniaturas);
 }
 const tituloCategoria = c => (c === 'Geral' ? 'Outros produtos' : c);
 
@@ -138,7 +171,7 @@ function abrirProduto(p) {
   d.replaceChildren(
     el('div', { className: 'cabeca' }, el('h2', { id: 'produto-nome', textContent: p.nome, tabIndex: -1, autofocus: true }), botaoFechar(d)),
     el('div', { className: 'corpo' },
-      foto(p),
+      galeria(p),
       p.caracteristicas.length ? el('ul', {}, ...p.caracteristicas.map(c => el('li', { textContent: c }))) : null,
       ficha.length ? el('dl', {}, ...ficha.flatMap(e => [el('dt', { textContent: e.nome }), el('dd', { textContent: e.valor })])) : null,
       el('p', { textContent: `Código: ${p.codigo}` })),
