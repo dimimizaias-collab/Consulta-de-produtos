@@ -35,6 +35,10 @@ assert.match(P.mensagem(itens, { nome: 'Ana', entrega: 'loja', rua: 'antiga' }, 
 assert.equal(P.mensagemPedido({ numero: 7, tipo: 'loja', total: 15.8, itens: [{ nome: 'Copo', quantidade: 2 }] }, 'https://x/#pedido=a'),
   '*Pedido nº 7*\n2x Copo\n\nTotal dos produtos: R$ 15,80\nRetirar na loja\n\nAcompanhar: https://x/#pedido=a');
 assert.deepEqual([P.passos('casa')[3], P.passos('loja')[3]], ['entrega', 'pronto']);
+const hs = { abre: { 1: ['09:30', '18:00'], 5: ['09:30', '18:00'], 6: ['09:30', '17:00'] }, fechadoEm: ['2027-01-01'] };
+const em = t => P.situacao(hs, new Date(`${t}:00-03:00`)); // 28/12/2026 é segunda; 01/01/2027, sexta
+assert.deepEqual(['2026-12-28T09:29', '2026-12-28T09:30', '2026-12-28T17:59', '2026-12-28T18:00', '2027-01-01T10:00', '2027-01-02T17:00', '2026-12-27T23:30'].map(em),
+  ['Fechado, abre hoje às 09:30', 'Aberto até 18:00', 'Aberto até 18:00', 'Fechado, abre sábado às 09:30', 'Fechado, abre amanhã às 09:30', 'Fechado, abre segunda às 09:30', 'Fechado, abre amanhã às 09:30']);
 const url = new URL(P.linkWhatsapp('5511', 'a & b\n#ç'));
 assert.equal(url.pathname, '/5511'); assert.equal(url.searchParams.get('text'), 'a & b\n#ç');
 console.log('pedido ok');

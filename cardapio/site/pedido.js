@@ -54,6 +54,22 @@ export function itensDoCarrinho(carrinho, produtos) {
 }
 export const somar = itens => itens.reduce((s, i) => s + i.total, 0);
 
+const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+/** "Aberto até 18:00" ou "Fechado, abre amanhã às 09:30", sempre no horário de São Paulo. */
+export function situacao({ abre, fechadoEm }, agora = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(agora).map(x => [x.type, x.value]));
+  const hora = `${p.hour}:${p.minute}`;
+  for (let i = 0; i < 30; i++) {
+    const dia = new Date(Date.UTC(p.year, p.month - 1, +p.day + i)), h = abre[dia.getUTCDay()];
+    if (!h || fechadoEm.includes(dia.toISOString().slice(0, 10)) || (i === 0 && hora >= h[1])) continue;
+    if (i === 0 && hora >= h[0]) return `Aberto até ${h[1]}`;
+    const quando = i === 0 ? 'hoje' : i === 1 ? 'amanhã' : i < 7 ? DIAS[dia.getUTCDay()] : `dia ${dia.getUTCDate()}/${dia.getUTCMonth() + 1}`;
+    return `Fechado, abre ${quando} às ${h[0]}`;
+  }
+  return 'Fechado no momento';
+}
+
 /** Só os números, sem o 55; vazio se não for um telefone com DDD (igual a lib/pedidosPublico.ts). */
 export function telefone(v) {
   let n = String(v ?? '').replace(/\D/g, '');

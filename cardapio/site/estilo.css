@@ -17,10 +17,11 @@ button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--vermelho); outline-offset: 2px; }
 
-.topo { background: var(--amarelo); padding: 20px 16px 16px; margin-bottom: -1px; text-align: center; }
-.topo img { display: block; width: 190px; height: auto; margin: 0 auto 10px; }
-.topo p { font-weight: 700; }
-.topo button { min-height: 44px; margin-top: 8px; padding: 0 18px; border: 2px solid var(--texto); border-radius: 6px; background: none; font-weight: 800; }
+.topo { background: var(--amarelo) url(estampa.svg); padding: 14px 16px 18px; margin-bottom: -1px; text-align: center; }
+.topo img { display: block; width: min(68%, 260px); height: auto; margin: 0 auto 8px; }
+#situacao { font-size: 1.375rem; line-height: 1.2; font-weight: 800; letter-spacing: -.01em; }
+#resumo { margin-top: 6px; padding: 0; list-style: none; font-size: .9375rem; font-weight: 600; }
+.topo button { min-height: 44px; margin-top: 12px; padding: 0 18px; border: 2px solid var(--texto); border-radius: 6px; background: none; font-weight: 800; }
 
 .filtros { position: sticky; top: 0; z-index: 2; background: var(--amarelo); padding: 0 16px 10px; }
 .filtros input { display: block; width: 100%; max-width: 640px; margin: 0 auto; height: 48px; padding: 0 16px; border: 0; border-radius: 6px; background: #fff; }
@@ -149,6 +150,11 @@ fieldset .erro { margin-top: 6px; }
 .cancelar { display: block; min-height: 44px; margin: 6px auto 0; padding: 0 14px; border: 0; background: none; color: var(--vermelho-escuro); font-weight: 700; text-decoration: underline; }
 
 @media (min-width: 700px) {
+  .topo { padding: 20px 16px 24px; text-align: left; }
+  .topo > div { display: grid; grid-template-columns: 5fr 6fr; align-items: center; gap: 40px; max-width: 1068px; margin: 0 auto; }
+  .topo img { width: min(100%, 380px); margin: 0 auto; }
+  #situacao { font-size: 1.75rem; }
+  #resumo { margin-top: 10px; font-size: 1rem; line-height: 1.6; }
   .grade { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 34px 20px; }
   dialog { height: fit-content; max-height: 92vh; margin: auto; border-radius: 12px; }
 }

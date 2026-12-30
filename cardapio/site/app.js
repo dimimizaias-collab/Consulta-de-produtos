@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { agrupar, conferirCarrinho, itensDoCarrinho, lerProdutos, linkWhatsapp, mensagem, reais, semAcento, somar, telefone, validar } from './pedido.js';
+import { agrupar, conferirCarrinho, itensDoCarrinho, lerProdutos, linkWhatsapp, mensagem, reais, semAcento, situacao, somar, telefone, validar } from './pedido.js';
 import { enviarPedido, mostrarCriado, novoToken } from './acompanhar.js';
 import { $, el } from './dom.js';
 
@@ -280,6 +280,10 @@ async function buscar() {
 }
 
 $('busca').addEventListener('input', desenharLista);
+const mostrarSituacao = () => { $('situacao').textContent = situacao(CONFIG); };
+mostrarSituacao();
+setInterval(mostrarSituacao, 60_000);
+$('resumo').replaceChildren(...[`Entrega em até ${CONFIG.entregaKm} km, a partir de ${reais(CONFIG.minimoEntrega)}`, 'Retirada na loja sem pedido mínimo', 'Pix ou cartão por link'].map(t => el('li', { textContent: t })));
 $('horario').replaceChildren(...CONFIG.horario.map(t => el('p', { textContent: t })));
 $('regras').textContent = `Entregamos em até ${CONFIG.entregaKm} km da loja, com pedido mínimo de ${reais(CONFIG.minimoEntrega)}. O custo da entrega é pago por você, e a loja informa o valor pelo WhatsApp. Para retirar na loja não há pedido mínimo.`;
 $('fone').textContent = CONFIG.whatsapp.replace(/^55(\d{2})(\d{5})(\d{4})$/, '($1) $2-$3');
