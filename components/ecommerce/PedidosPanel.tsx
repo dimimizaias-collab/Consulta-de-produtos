@@ -8,13 +8,15 @@ import { useCurrentRole } from '@/lib/current-role';
 import { usePedidosNovos } from '@/lib/pedidos-novos';
 import {
   barChipCls, barCls, barSubtitleCls, barTitleCls, btnCls, btnPrimaryCls, closeBtnCls, footerCls, inputCls, labelCls, modalBackdropCls, modalCls,
-  sectionCls, sectionHeadCls, sectionTitleCls,
+  sectionCls, sectionHeadCls, sectionTitleCls, segBtnCls, segCls,
 } from '@/components/inventory/labelUi';
 import { fmtPreco } from './EcommercePage';
+import { SeparacaoTab, useSeparacao } from './SeparacaoTab';
 
 type Status = 'novo' | 'confirmado' | 'separacao' | 'pronto' | 'entrega' | 'concluido' | 'cancelado';
-interface Pedido {
+export interface Pedido {
   id: string;
+  company_id: string;
   numero: number;
   status: Status;
   tipo: 'loja' | 'casa';
@@ -32,7 +34,7 @@ interface Pedido {
 }
 interface Evento { id: number; status: Status; por: string; motivo: string | null; created_at: string }
 
-const COLUNAS = 'id, numero, status, tipo, nome, telefone, rua, bairro, complemento, observacao, itens, total, motivo, created_at, dados_apagados_em';
+const COLUNAS = 'id, company_id, numero, status, tipo, nome, telefone, rua, bairro, complemento, observacao, itens, total, motivo, created_at, dados_apagados_em';
 const MAX = 500;
 const ROTULO: Record<Status, string> = {
   novo: 'Novo', confirmado: 'Confirmado', separacao: 'Em separação', pronto: 'Pronto para retirada',
@@ -155,6 +157,8 @@ function PedidoModal({ pedido: p, onClose, onMudou }: { pedido: Pedido; onClose:
   const [erro, setErro] = useState('');
   const [cancelando, setCancelando] = useState(false);
   const [motivo, setMotivo] = useState('');
+  const [aba, setAba] = useState<'pedido' | 'separacao'>(p.status === 'separacao' ? 'separacao' : 'pedido');
+  const sep = useSeparacao(p);
 
   useEffect(() => {
     let vivo = true;
@@ -173,7 +177,7 @@ function PedidoModal({ pedido: p, onClose, onMudou }: { pedido: Pedido; onClose:
     setErro('');
     const { error } = await supabase.rpc('pedido_mudar_status', { p_id: p.id, p_de: p.status, p_para: para, p_motivo: para === 'cancelado' ? motivo : null });
     if (error) setErro(error.message);
-    else { setCancelando(false); setMotivo(''); }
+    else { setCancelando(false); setMotivo(''); if (para === 'separacao') setAba('separacao'); }
     onMudou(); // também no erro: outra pessoa pode ter mudado
     setSalvando(false);
   };
@@ -181,6 +185,7 @@ function PedidoModal({ pedido: p, onClose, onMudou }: { pedido: Pedido; onClose:
   const fluxo = etapas(p.tipo);
   const proximo = aberto(p) ? fluxo[fluxo.indexOf(p.status) + 1] : undefined;
   const outros = (aberto(p) || chefe) ? fluxo.filter(s => s !== 'novo' && s !== p.status && s !== proximo) : [];
+  const falta = sep.pronto ? sep.total - sep.separado : 0;
   const texto = `Olá, ${p.nome}! Sobre o seu pedido nº ${p.numero} no Universo do R$1,99: `;
 
   return (
@@ -197,10 +202,21 @@ function PedidoModal({ pedido: p, onClose, onMudou }: { pedido: Pedido; onClose:
           <button type="button" onClick={onClose} aria-label="Fechar" className={closeBtnCls}><X size={15} /></button>
         </div>
 
+        <div className="px-3 pt-3 shrink-0">
+          <div role="tablist" className={segCls}>
+            {(['pedido', 'separacao'] as const).map(a => (
+              <button key={a} type="button" role="tab" aria-selected={aba === a} onClick={() => setAba(a)} className={cn(segBtnCls(aba === a), 'flex-1 h-8 justify-center text-[11px]')}>
+                {a === 'pedido' ? 'Pedido' : `Separação${sep.pronto ? ` (${sep.separado}/${sep.total})` : ''}`}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
           {erro && <p className="px-3 py-2 border border-[#D81E1E]/30 bg-[#D81E1E]/[0.06] text-[12px] font-bold text-[#D81E1E]">{erro}</p>}
           {p.motivo && <p className="px-3 py-2 border border-[#E0D8BF] dark:border-white/[0.10] text-[12px] font-bold text-on-surface/70">Cancelado: {p.motivo}</p>}
 
+          {aba === 'separacao' ? <SeparacaoTab pedido={p} sep={sep} onMudou={onMudou} /> : <>
           <section className={sectionCls}>
             <div className={sectionHeadCls}>{p.tipo === 'loja' ? <Store size={12} /> : <MapPin size={12} />}<h4 className={sectionTitleCls}>{p.tipo === 'loja' ? 'Retirar na loja' : 'Entregar em casa'}</h4></div>
             <div className="p-3 flex flex-wrap items-start gap-3">
@@ -244,8 +260,19 @@ function PedidoModal({ pedido: p, onClose, onMudou }: { pedido: Pedido; onClose:
               {eventos.map(e => <li key={e.id}><b className="text-on-surface">{ROTULO[e.status]}</b>, {quando(e.created_at)}, por {e.por}</li>)}
             </ul>
           </section>
+          </>}
         </div>
 
+        {cancelando && sep.aDevolver > 0 && (
+          <p className="px-3.5 py-2 border-t border-[#E0D8BF] dark:border-white/[0.10] text-[12px] font-bold text-on-surface/70">
+            Este pedido tem {sep.aDevolver} un. fora das caixas. Depois de cancelar, devolva para as caixas na aba Separação.
+          </p>
+        )}
+        {!cancelando && falta > 0 && (p.status === 'separacao' || p.status === 'pronto' || p.status === 'entrega') && (
+          <p className="px-3.5 py-2 border-t border-[#E0D8BF] dark:border-white/[0.10] text-[12px] font-bold text-[#D81E1E]">
+            {falta === 1 ? 'Falta separar 1 unidade.' : `Falta separar ${falta} unidades.`}
+          </p>
+        )}
         {cancelando ? (
           <form onSubmit={e => { e.preventDefault(); mudar('cancelado'); }} className={cn(footerCls, 'flex-wrap')}>
             <input autoFocus required maxLength={300} value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo (o cliente vai ver)" aria-label="Motivo do cancelamento" className={cn(inputCls, 'h-9 flex-1 basis-52')} />
