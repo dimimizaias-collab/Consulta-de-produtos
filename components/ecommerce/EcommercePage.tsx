@@ -6,7 +6,9 @@ import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import { useCompanyScope } from '@/lib/company-scope';
 import { btnCls, inputCls, sectionCls, segBtnCls, segCls } from '@/components/inventory/labelUi';
+import { squareTabCls } from '@/components/shared/squareTabs';
 import { useCurrentRole } from '@/lib/current-role';
+import { useViewMode } from '@/lib/view-mode';
 import { usePedidosNovos } from '@/lib/pedidos-novos';
 import { CatalogoImportModal } from './CatalogoImportModal';
 import { PedidosPanel } from './PedidosPanel';
@@ -121,17 +123,33 @@ export function EcommercePage({ onEditar, versao }: {
   // Pedidos: todos os funcionários. Produtos do catálogo: só admin.
   const { isAdmin: podeEditar } = useCurrentRole();
   const { novos } = usePedidosNovos();
+  const { isMobileView } = useViewMode();
   const [aba, setAba] = useState<'pedidos' | 'produtos'>('pedidos');
   const [provisoria, setProvisoria] = useState<string | null>(null);
   const loja = estoqueCompany ?? companies.find(c => c.id === provisoria) ?? (companies.length === 1 ? companies[0] : null);
 
+  const abas = [
+    ['pedidos', `Pedidos${novos > 0 ? ` (${novos} ${novos === 1 ? 'novo' : 'novos'})` : ''}`],
+    ['produtos', 'Produtos'],
+  ] as const;
+
   if (loja) {
     return (
       <div className="!mt-0 space-y-3">
+        {/* No computador: abas penduradas no cabeçalho, como nas outras páginas (-ml-7/-mt-5
+            desfazem o padding do conteúdo). No celular o cabeçalho é outro: seguem como botões. */}
         {podeEditar && (
-          <div className={cn(segCls, 'w-fit')}>
-            <button type="button" onClick={() => setAba('pedidos')} className={cn(segBtnCls(aba === 'pedidos'), 'h-8 px-4 text-[10px]')}>Pedidos{novos > 0 && ` (${novos} ${novos === 1 ? 'novo' : 'novos'})`}</button>
-            <button type="button" onClick={() => setAba('produtos')} className={cn(segBtnCls(aba === 'produtos'), 'h-8 px-4 text-[10px]')}>Produtos</button>
+          <div className={isMobileView ? cn(segCls, 'w-fit') : 'sticky top-11 z-20 -ml-7 -mt-5 w-max flex'}>
+            {abas.map(([id, rotulo], i) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setAba(id)}
+                className={isMobileView ? cn(segBtnCls(aba === id), 'h-8 px-4 text-[10px]') : squareTabCls(aba === id, i === 0)}
+              >
+                <span className={cn(!isMobileView && 'transition-opacity', !isMobileView && aba !== id && 'opacity-55 hover:opacity-85')}>{rotulo}</span>
+              </button>
+            ))}
           </div>
         )}
         {aba === 'produtos' && podeEditar
